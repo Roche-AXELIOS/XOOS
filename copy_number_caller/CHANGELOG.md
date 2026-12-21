@@ -7,6 +7,14 @@ All notable changes to Copy Number Caller will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1]
+
+### Known issues
+
+- Performance may be limited in tumors with low SCNV signal, such as those with low tumor purity and/or low SCNV burden. See [Low SCNV signal tumors](docs/troubleshooting.md#predicting-scnv-in-low-scnv-signal-tumors) in the Troubleshooting guide for analysis guidance.
+- Purity and ploidy prediction remains challenging in tumors with genome doubling because of model identifiability: multiple purity/ploidy combinations may explain the data equally well. See the [Whole genome doubled tumors](docs/troubleshooting.md#purity-and-ploidy-ambiguity-in-whole-genome-doubled-tumors) in the Troubleshooting guide for analysis guidance.
+- Germline CNV calling from Giraffe pangenome-aligned BAMs may miss common duplications unless a rescue step is applied. See the [Call germline copy numbers](docs/usage-germline-wgs.md) page for details.
+
 ## [1.2.0]
 
 ### Added
@@ -33,8 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Known issues
 
-- Performance may be limited in tumors with low SCNV signal, such as those with low tumor purity and/or low SCNV burden. See [Low SCNV signal tumors](docs/troubleshooting.md#low-scnv-signal-tumors) in the Troubleshooting guide for analysis guidance.
-- Purity and ploidy prediction remains challenging in tumors with genome doubling because of model identifiability: multiple purity/ploidy combinations may explain the data equally well. See the [Whole genome doubled tumors](docs/troubleshooting.md#whole-genome-doubled-tumors) in the Troubleshooting guide for analysis guidance.
+- Performance may be limited in tumors with low SCNV signal, such as those with low tumor purity and/or low SCNV burden. See [Low SCNV signal tumors](docs/troubleshooting.md#predicting-scnv-in-low-scnv-signal-tumors) in the Troubleshooting guide for analysis guidance.
+- Purity and ploidy prediction remains challenging in tumors with genome doubling because of model identifiability: multiple purity/ploidy combinations may explain the data equally well. See the [Whole genome doubled tumors](docs/troubleshooting.md#purity-and-ploidy-ambiguity-in-whole-genome-doubled-tumors) in the Troubleshooting guide for analysis guidance.
 - Germline CNV calling from Giraffe pangenome-aligned BAMs may miss common duplications unless a rescue step is applied. See the [Call germline copy numbers](docs/usage-germline-wgs.md) page for details.
 
 ## [1.1.0]
@@ -58,5 +66,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configurable blocklist BED for excluding problematic regions.
 
 <!-- Version comparison links -->
+[1.2.1]: https://github.com/Roche-AXELIOS/XOOS/compare/1.2.0...1.2.1
 [1.2.0]: https://github.com/Roche-AXELIOS/XOOS/compare/1.1.0...1.2.0
 [1.1.0]: https://github.com/Roche-AXELIOS/XOOS/releases/tag/1.1.0

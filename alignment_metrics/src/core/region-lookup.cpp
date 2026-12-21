@@ -80,38 +80,18 @@ RegionLookupTable::RegionLookupTable(const fs::path& bam_path,
       } else {
         regions_with_coverage_by_chr[chromosome] = regions;
       }
-      _total_region_count += regions.size();
     }
   }
-
-  // Now we have populated both `regions_with_coverage_by_chr` and `_regions_without_coverage_by_chr` based on the BED
-  // file and the BAM file, we can proceed to create super regions for the regions with coverage. A super region is a
-  // group of regions that are processed together. These are regions that are close to each other in the genome and can
-  // be processed in a single pass to improve performance.
-  vec<SuperRegion> super_regions;
-  for (const auto& [chromosome, regions] : regions_with_coverage_by_chr) {
-    vec<Interval> sub_regions;
-    // If the current super region has no sub-regions, add this region and move on to the next region
-    for (const auto& region : regions) {
-      if (!sub_regions.empty()) {
-        // If this region is too far away from the first region in the super region,
-        // then complete this super region and start a new one.
-        const auto first_region = sub_regions.front();
-        if (std::cmp_greater_equal(region.start - first_region.start, region_size)) {
-          // We complete the current super region which contains the sub-regions
-          // from `regions[i - sub_regions.size()]` to `regions[i - 1]`.
-          super_regions.emplace_back(CreateSuperRegion(chromosome, sub_regions));
-          sub_regions.clear();
-        }
-      }
-      sub_regions.emplace_back(region);
-    }
-    // Handle the remaining super region if there is one
-    if (!sub_regions.empty()) {
-      super_regions.emplace_back(CreateSuperRegion(chromosome, sub_regions));
-    }
+  // Group small regions into super regions
+  _super_regions = GroupRegions(
+      std::move(regions_with_coverage_by_chr), region_size, reference_path, hp_aware, disable_region_partitioning);
+  _total_region_count = std::accumulate(
+      _super_regions.begin(), _super_regions.end(), 0U, [](const size_t sum, const SuperRegion& region) {
+        return sum + region.subregions.size();
+      });
+  for (const auto& [_, regions_without_coverage] : _regions_without_coverage_by_chr) {
+    _total_region_count += regions_without_coverage.size();
   }
-  _super_regions = std::move(super_regions);
   BuildRegionOfInterestIndex();
 }
 
@@ -158,9 +138,6 @@ bool RegionLookupTable::OverlapsAnyRegionOfInterest(const std::string_view chrom
 }
 
 u16 RegionLookupTable::GetLabelsForInterval(const std::string_view chromosome, const Interval& interval) const {
-  if (_labels.Empty()) {
-    return 0;
-  }
   const auto chromosome_regions = _regions_of_interest_by_chr.find(chromosome);
   if (chromosome_regions == _regions_of_interest_by_chr.end()) {
     return 0;

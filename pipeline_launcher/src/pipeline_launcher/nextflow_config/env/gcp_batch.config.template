@@ -138,11 +138,22 @@ profiles {
                 time   = { 8.h  * task.attempt }
             }
 
+            withName: 'GATK4_MUTECT2_MITOCHONDRIAL' {
+                cpus   = 4
+                memory = { 16.GB * task.attempt }
+                time   = { 3.h  * task.attempt }
+            }
+
             withName: 'PARABRICKS_MUTECTCALLER' {
                 // 96 GB fits within the GPU instance memory; resourceLimits
                 // caps the request to instance capacity as a safety net.
                 memory = 96.GB
                 time   = { 2.d  * task.attempt }
+            }
+
+            withName: 'PARABRICKS_MUTECTCALLER_MITOCHONDRIAL' {
+                memory = 16.GB
+                time   = { 3.h * task.attempt }
             }
 
             withName: XOOS_DEMUX {
@@ -176,6 +187,35 @@ profiles {
                 time   = { 8.h   * task.attempt }
                 disk   = 500.GB
             }
+
+            withName: 'VG_GIRAFFE_GAF' {
+                cpus   = 32
+                memory = { 128.GB * task.attempt }
+                time   = { 16.h * task.attempt }
+                disk   = 500.GB
+            }
+
+            withName: 'VG_SURJECT' {
+                cpus   = 8
+                memory = { 16.GB * task.attempt }
+                time   = { 3.h * task.attempt }
+                disk   = 500.GB
+            }
+
+            withName: 'XOOS_BAM_POST_PROCESS_RECRUIT' {
+                cpus   = 8
+                memory = { 16.GB * task.attempt }
+                time   = { 3.h * task.attempt }
+                disk   = 500.GB
+            }
+
+            withName: 'XOOS_BAM_POST_PROCESS_CALL' {
+                cpus   = 8
+                memory = { 16.GB * task.attempt }
+                time   = { 3.h * task.attempt }
+                disk   = 500.GB
+            }
+
 
             withName: XOOS_STR_CALLER {
                 memory = { 16.GB * task.attempt }

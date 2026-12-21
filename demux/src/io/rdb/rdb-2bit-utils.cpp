@@ -70,8 +70,6 @@ void DecodeDnaBases(const u8* const encoded, char* const buffer, const std::size
 }
 
 constexpr std::vector<std::string> GenerateQualDecodeTable() {
-  constexpr char kQual[] = {'+', '5', '?', 'I'};
-
   std::vector<std::string> lookup_table(static_cast<size_t>(kByteValueCount));
   for (u32 i = 0; i < kByteValueCount; ++i) {
     std::string decoded_quals;

@@ -62,7 +62,7 @@ void AddTargetEnrichmentMetricsOptions(CLI::App* app, const AlignmentMetricsOpts
 void AddReadMetricsOptions(CLI::App* app, const AlignmentMetricsOptsPtr& opts);
 void AddGeneralMetricsOptions(CLI::App* app, const AlignmentMetricsOptsPtr& opts);
 void AddPerformanceOptions(CLI::App* app, const AlignmentMetricsOptsPtr& opts, bool ref_required);
-void AddHiddenOptions(CLI::App* app, const AlignmentMetricsOptsPtr& opts, bool include_hp_subsampling_options);
+void AddHiddenOptions(CLI::App* app, const AlignmentMetricsOptsPtr& opts);
 
 // Run Application for CLI with subcommands for coverage metrics.
 int RunAlignmentMetricsApp(int argc, char** argv, const std::string& program_name, const std::string& version);

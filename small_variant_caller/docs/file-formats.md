@@ -2,12 +2,8 @@
 
 This page is the reference for the configuration, feature, output-field, and
 SHAP TSV schemas used by the Small Variant Caller.
-Usage details live on the [filter_variants](usage-filter-variants.md),
-[phase_variants](usage-phase-variants.md),
-[train_model](usage-train-model.md),
-[compute_bam_features](usage-compute-bam-features.md),
-[compute_vcf_features](usage-compute-vcf-features.md), and
-[generate_pon](usage-generate-pon.md) pages.
+Usage details live on the workflow pages and command references linked from
+the module [README](../README.md).
 
 ## SHAP value TSV column definition
 
@@ -118,9 +114,8 @@ Keys for non-CLI parameters:
 | indel_model_lgbm_prediction_params | LightGBM parameters for indel model prediction/inference |
 | germline_model_type_training_defaults | Nested `large` and `small` training defaults used by `train_model germline-wgs --model-type` |
 
-Back to [train_model input](usage-train-model.md#input),
-[compute_bam_features input](usage-compute-bam-features.md#input), and
-[compute_vcf_features input](usage-compute-vcf-features.md#input).
+See the [model-training guides](../README.md#advanced-usage) and the
+[CLI references](../README.md#cli-references) for command usage.
 
 ## Added and modified fields in the output VCF
 
@@ -273,7 +268,7 @@ The `tumor-only-wgs` output VCF contains the following FILTER tags:
 | `missing_feature` | Filtered due to a missing ML feature. |
 | `non_acgt_ref_alt` | Filtered due to a non-ACGT reference or alternative allele. |
 
-Back to [filter_variants output](usage-filter-variants.md#output).
+See the [workflow usage guides](../README.md#usage).
 
 ## Variant phaser VCF fields
 
@@ -291,7 +286,7 @@ for the merged representation and its component records.
 | MNVTAG | INFO | Comma-separated list of the component variants represented by a phased block. The field is emitted when `--report-mnv` is set and is enabled automatically for records affected by merging. |
 | PHASED_COMPONENT | FILTER | Original component record of a merged phase block when `--keep-components` is enabled. The merged record is emitted separately with `PASS`. |
 
-Back to [phase_variants output](usage-phase-variants.md#output).
+See the [phase_variants CLI reference](cli-reference-phase-variants.md).
 
 ## Panel of Normals VCF
 
@@ -310,15 +305,14 @@ fields:
 | `PON_MIN_DUPLEX_AF` | Float | Minimum `duplex_af` across samples containing the variant. |
 | `PON_MAX_DUPLEX_AF` | Float | Maximum `duplex_af` across samples containing the variant. |
 
-Back to [generate_pon output](usage-generate-pon.md#output),
-[compute_vcf_features input](usage-compute-vcf-features.md#input), and
-[filter_variants input](usage-filter-variants.md#input).
+See the [panel-of-normals guide](usage-panel-of-normals.md) and the
+[CLI references](../README.md#cli-references).
 
-## QC metrics output file
+## Summary metrics output file
 
 Applies to: `filter_variants`.
 
-Every `filter_variants` workflow writes a tab-separated QC metrics summary to `metrics/metrics.tsv` inside the output
+Every `filter_variants` workflow writes tab-separated summary metrics to `metrics/metrics.tsv` inside the output
 directory. Use `--output-metrics` to change the path (relative to `--output-dir`). The file uses a key-value layout with
 columns `metric_name`, `value`, `percentage`, and `denominator`, preceded by a `##RocheCommandLine` metadata line and a
 `##Sample` line. A `percentage` or ratio that cannot be computed (for example, when the denominator is zero) is reported
@@ -330,7 +324,7 @@ The genotype breakdown is also variant-level, so a `1/2` site with two ACGT-only
 
 | Metric                | Description |
 |:-----------------------|:-------------|
-| qc_status             | `pass` when there is at least one output PASS variant, otherwise `fail`. |
+| has_pass_variant      | `true` when there is at least one output PASS variant, otherwise `false`. This is an SVC output indicator, not a general pipeline or sample-level result. |
 | predicted_sex         | Biological sex predicted: `male`, `female`, or `unknown`. |
 | sample_type           | Sample type specified or detected (`ffpe` or `cell-line`); `NA` if not applicable. |
 | num_input_variants    | Number of variants in the input VCF. |
@@ -364,7 +358,7 @@ The metrics satisfy the following relationships:
 The het/hom and Ti/Tv ratios are most meaningful for germline workflows; they are still reported for other workflows for
 informational purposes.
 
-Back to [filter_variants output](usage-filter-variants.md#output).
+See the [workflow usage guides](../README.md#usage).
 
 ## Model feature definition
 
@@ -583,5 +577,5 @@ NOTE:
 | vcf_variant_gq    | field `GQ`                     | Variant genotype quality                                                                                                                            |
 | vcf_variant_qual  | `QUAL` column                  | Variant quality                                                                                                                                     |
 
-Back to [compute_bam_features output](usage-compute-bam-features.md#output)
-and [compute_vcf_features output](usage-compute-vcf-features.md#output).
+See the [CLI references](../README.md#cli-references) for feature extraction
+commands.

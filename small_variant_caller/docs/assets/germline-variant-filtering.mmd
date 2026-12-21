@@ -14,24 +14,29 @@ config:
     secondaryColor: "#e8f5e9"
     tertiaryColor: "#f5f5f5"
 ---
-graph TD
+flowchart TD
+classDef input fill:#e3f2fd,stroke:#1565c0,stroke-width:2px;
+classDef process fill:#f3e5f5,stroke:#7b1fa2,stroke-width:2px;
+classDef artifact fill:#fff3e0,stroke:#ef6c00,stroke-width:2px;
+classDef output fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px;
 %% GATK output files
-gatk_bam>BAM]
-gatk_vcf>VCF]
+input_bam[Input BAM]:::input
+gatk_bam[Assembly BAM]:::artifact
+gatk_vcf[Assembly VCF]:::artifact
 %% resources
-genome[(reference FASTA)]
-popaf_vcf[(POPAF VCF)]
-target_bed[(target BED)]
-par_bed_x[(chrX PAR BED)]
-par_bed_y[(chrY PAR BED)]
+genome[(Reference FASTA)]:::input
+popaf_vcf[(POPAF VCF)]:::input
+target_bed[(Target BED)]:::input
+par_beds[(chrX/Y PAR BEDs)]:::input
 %% tools
-gatk[[GATK HaplotypeCaller]]
-filter_variants[[filter_variants]]
+gatk[HaplotypeCaller]:::process
+filter_variants[filter_variants]:::process
 %% SVC output files
-snv_model{{SNV model}}
-indel_model{{indel model}}
-filtered_vcf{{filtered VCF}}
-%% GATK HaplotypeCaller
+models[(SNV and indel models)]:::input
+filtered_vcf[Filtered VCF]:::output
+%% HaplotypeCaller
+input_bam-->gatk
+genome-->gatk
 gatk-->gatk_bam
 gatk-->gatk_vcf
 %% filter_variants
@@ -40,8 +45,6 @@ gatk_vcf-->filter_variants
 genome-->filter_variants
 popaf_vcf-->filter_variants
 target_bed-->filter_variants
-par_bed_x-->filter_variants
-par_bed_y-->filter_variants
-snv_model-->filter_variants
-indel_model-->filter_variants
+par_beds-->filter_variants
+models-->filter_variants
 filter_variants-->filtered_vcf

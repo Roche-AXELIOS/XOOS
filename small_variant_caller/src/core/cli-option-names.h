@@ -85,6 +85,7 @@ constexpr auto* kModelType = "--model-type";
 // germline-wgs specific CLI option names for filter_variants
 constexpr auto* kSnvModel = "--snv-model";
 constexpr auto* kIndelModel = "--indel-model";
+constexpr auto* kMinQualAfRescue = "--min-qual-af-rescue";
 
 // tumor-only-te specific CLI option names for filter_variants
 constexpr auto* kBlocklist = "--blocklist";

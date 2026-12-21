@@ -290,6 +290,7 @@ struct GlobalContext {
   f32 ml_threshold{};
   f32 snv_min_ml_score{};
   f32 indel_min_ml_score{};
+  std::optional<f32> min_qual_af_rescue;
   f32 hotspot_ml_threshold{};
   f32 germline_fail_ml_threshold{};
   f32 min_phased_allele_freq{};

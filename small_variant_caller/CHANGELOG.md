@@ -7,6 +7,25 @@ All notable changes to Small Variant Caller will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1]
+
+### Added
+
+- Add QUAL-gated AF rescue and genotype reconciliation to `germline-wgs` through `--min-qual-af-rescue`, with an inclusive default threshold of `100`.
+
+### Changed
+
+- Calculate allele-frequency and aggregate depth features consistently for duplex and simplex sequencing data.
+- Use normal or single-sample chromosome median depths for biological sex prediction in all filtering workflows, including tumor-normal WGS.
+- Improve filtering metrics to clearly report whether any variants passed.
+- Update germline WGS SBX-S pre-trained models with updated training data.
+- Allow `phase_variants` to accept multiple indexed BAM inputs and combine read-level phasing evidence across them.
+- Require an indexed reference genome for `phase_variants`; merged REF and ALT alleles are constructed exclusively from the reference and never from BAM read sequences.
+
+### Known issues
+
+- Using Giraffe BAMs for germline variant filtering without personalization can lead to reduced performance.
+
 ## [1.2.0]
 
 ### Added
@@ -142,6 +161,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configurable feature extraction, model training, and variant filtering with JSON config support.
 
 <!-- Version comparison links -->
+[1.2.1]: https://github.com/Roche-AXELIOS/XOOS/compare/1.2.0...1.2.1
 [1.2.0]: https://github.com/Roche-AXELIOS/XOOS/compare/1.1.0...1.2.0
 [1.1.0]: https://github.com/Roche-AXELIOS/XOOS/compare/1.0.0...1.1.0
 [1.0.0]: https://github.com/Roche-AXELIOS/XOOS/compare/0.80.1...1.0.0

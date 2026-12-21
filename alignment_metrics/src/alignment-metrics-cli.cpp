@@ -242,6 +242,12 @@ void AddAccuracyMetricsOptions(CLI::App* const app, const AlignmentMetricsOptsPt
                   "Minimum depth threshold for errors at the base to contribute to the accuracy metrics.")
       ->default_val(std::to_string(kDefaultMinDepth))
       ->group(kOptGroupNameAccuracyMetricsOptions);
+  app->add_option("--max-alt-allele-fraction-in-homopolymer",
+                  opts->max_alt_allele_fraction_in_homopolymer,
+                  "Maximum alternate allele fraction for homopolymer accuracy metrics. If unset, defaults to "
+                  "--max-alt-allele-fraction when --min-base-type is concordant, and 1.0 otherwise.")
+      ->check(CLI::Range(0.0, 1.0))
+      ->group(kOptGroupNameAccuracyMetricsOptions);
   app->add_option("--max-alt-allele-fraction",
                   opts->max_alt_allele_fraction,
                   "Threshold for the alternate allele fraction at a position to distinguish between germline variants "
@@ -253,6 +259,15 @@ void AddAccuracyMetricsOptions(CLI::App* const app, const AlignmentMetricsOptsPt
       ->default_val(std::to_string(kDefaultMaxAltAlleleFraction))
       ->check(CLI::Range(0.0, 1.0))
       ->group(kOptGroupNameAccuracyMetricsOptions);
+
+  app->parse_complete_callback([app, opts]() {
+    if (app->get_option("--max-alt-allele-fraction-in-homopolymer")->empty()) {
+      opts->max_alt_allele_fraction_in_homopolymer = opts->min_base_type == yc_decode::BaseType::kConcordant
+                                                         ? opts->max_alt_allele_fraction
+                                                         : kDefaultMaxAltAlleleFractionInHomopolymer;
+    }
+  });
+
   app->add_option(
          "--max-cluster-size-bin",
          opts->max_cluster_size_bin,
@@ -349,24 +364,9 @@ void AddPerformanceOptions(CLI::App* const app, const AlignmentMetricsOptsPtr& o
   AddThreadCountOption(app, "--threads", opts->threads)->default_val(1)->group(kOptGroupNamePerformanceOptions);
 }
 
-void AddHiddenOptions(CLI::App* const app,
-                      const AlignmentMetricsOptsPtr& opts,
-                      const bool include_hp_subsampling_options) {
+void AddHiddenOptions(CLI::App* const app, const AlignmentMetricsOptsPtr& opts) {
   app->add_flag("--ignore-family", opts->ignore_family, "Ignore family information when calculating metrics")
       ->group("");
-  if (include_hp_subsampling_options) {
-    app->add_option("--homopolymer-subsample-fraction",
-                    opts->hp_subsampling_fraction,
-                    "Consider only a specified fraction of all reference homopolymer regions to reduce runtime and "
-                    "memory usage.")
-        ->default_val(kDefaultHpSubsamplingFraction)
-        ->check(CLI::Range(0.0, 1.0))
-        ->group("");
-    app->add_option("--homopolymer-subsample-seed",
-                    opts->hp_subsampling_seed,
-                    "The seed used for subsampling homopolymer regions.")
-        ->group("");
-  }
 }
 
 void DefineCoverageMetricsOptions(CLI::App* const app, const AlignmentMetricsOptsPtr& opts) {
@@ -381,7 +381,7 @@ void DefineCoverageMetricsOptions(CLI::App* const app, const AlignmentMetricsOpt
   AddTargetEnrichmentMetricsOptions(app, opts);
   AddGeneralMetricsOptions(app, opts);
   AddPerformanceOptions(app, opts, true);
-  AddHiddenOptions(app, opts, true);
+  AddHiddenOptions(app, opts);
 }
 
 void DefineAccuracyMetricsOptions(CLI::App* const app, const AlignmentMetricsOptsPtr& opts) {
@@ -396,7 +396,7 @@ void DefineAccuracyMetricsOptions(CLI::App* const app, const AlignmentMetricsOpt
   // No TE metrics for accuracy
   AddGeneralMetricsOptions(app, opts);
   AddPerformanceOptions(app, opts, true);
-  AddHiddenOptions(app, opts, true);
+  AddHiddenOptions(app, opts);
 }
 
 void DefineReadMetricsOptions(CLI::App* const app, const AlignmentMetricsOptsPtr& opts) {
@@ -411,7 +411,7 @@ void DefineReadMetricsOptions(CLI::App* const app, const AlignmentMetricsOptsPtr
   AddTargetEnrichmentMetricsOptions(app, opts);
   AddGeneralMetricsOptions(app, opts);
   AddPerformanceOptions(app, opts, false);
-  AddHiddenOptions(app, opts, false);
+  AddHiddenOptions(app, opts);
 }
 
 void DefineGcBiasMetricsOptions(CLI::App* const app, const AlignmentMetricsOptsPtr& opts) {
@@ -437,7 +437,7 @@ void DefineAllMetricsOptions(CLI::App* const app, const AlignmentMetricsOptsPtr&
   AddTargetEnrichmentMetricsOptions(app, opts);
   AddGeneralMetricsOptions(app, opts);
   AddPerformanceOptions(app, opts, true);
-  AddHiddenOptions(app, opts, true);
+  AddHiddenOptions(app, opts);
 }
 
 namespace {

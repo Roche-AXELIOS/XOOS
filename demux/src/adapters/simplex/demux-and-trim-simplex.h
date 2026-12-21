@@ -54,26 +54,6 @@ class SidScoring {
   static vec<f64> CalcSIDProbRandomMatch(const SeqMatcher& sid_matcher, u8 min_k, u8 max_k);
 
   /**
-   * @brief Computes the per-k random-match probability across two paired search ends.
-   *
-   * For each k in [min_k, max_k], calculates `(count_a + count_b) / 4^k` using both SID LUT hash
-   * tables. The counts are added rather than deduplicated because paired matching searches both
-   * ends and applies one joint correction. This is a conservative upper bound, not a union, and
-   * can slightly overestimate the probability when the two pools contain overlapping k-mers.
-   * The paired implementation requires matching k-ranges.
-   *
-   * @param sid_matcher_a SID matcher for the first search end.
-   * @param sid_matcher_b SID matcher for the second search end.
-   * @param min_k Minimum k-mer size to evaluate.
-   * @param max_k Maximum k-mer size to evaluate.
-   * @return Combined random-match probabilities indexed by `k - min_k`.
-   */
-  static vec<f64> CalcSIDProbRandomMatch(const SeqMatcher& sid_matcher_a,
-                                         const SeqMatcher& sid_matcher_b,
-                                         u8 min_k,
-                                         u8 max_k);
-
-  /**
    * @brief Reduces per-k random-match probabilities to linear and constant terms.
    *
    * These coefficients allow CalcSearchSpacePenalty to compute the expected random hit count in
@@ -103,30 +83,6 @@ class SidScoring {
    * @throws error::Error If the matcher's SID length is shorter than its maximum edit distance.
    */
   static SearchSpaceCoefficients MakeSearchSpaceCoefficients(const SeqMatcher& sid_matcher);
-
-  /**
-   * @brief Adds independent search-space models for a joint two-end score.
-   *
-   * Independent 5' and 3' LUT searches contribute distinct random-hit opportunities. Their
-   * expected-hit functions are linear in read length, so the joint model is their component-wise
-   * sum and supports different SID lengths and edit-distance ranges.
-   */
-  static SearchSpaceCoefficients AddSearchSpaceCoefficients(const SearchSpaceCoefficients& first,
-                                                            const SearchSpaceCoefficients& second);
-
-  /**
-   * @brief Builds one joint search-space model for paired 5' and 3' SID observations.
-   *
-   * Paired observations are scored together, so the random-match opportunities from both ends are
-   * combined into one penalty. Both matchers must represent the same inclusive k-mer range.
-   *
-   * @param sid_matcher_5p SID matcher used at the 5' end.
-   * @param sid_matcher_3p SID matcher used at the 3' end.
-   * @return Search-space coefficients covering both paired search ends.
-   * @throws error::Error If a SID length is invalid or the two matchers have different k-ranges.
-   */
-  static SearchSpaceCoefficients MakePairedSearchSpaceCoefficients(const SeqMatcher& sid_matcher_5p,
-                                                                   const SeqMatcher& sid_matcher_3p);
 
   /**
    * @brief Computes a length-dependent bit-score penalty for a read.
@@ -233,19 +189,6 @@ class DemuxAndTrimSimplex {
                       s32 stem_max_drop);
 
   /**
-   * @brief Backward and forward fixed-region extension results for one SID seed.
-   *
-   * The two results cover the fixed adapter sequence on either side of a candidate SID match and
-   * are combined with the seed's own likelihood score.
-   */
-  struct PairedDFAResults {
-    /** @brief Classification of sequence preceding the SID seed. */
-    DFAClassifier::DFAResults bw_dfa_results;
-    /** @brief Classification of sequence following the SID seed. */
-    DFAClassifier::DFAResults fw_dfa_results;
-  };
-
-  /**
    * @brief A SID seed after fixed-region extension and scoring.
    *
    * This compact value is sufficient for candidate comparison and final trim reconstruction in
@@ -257,6 +200,17 @@ class DemuxAndTrimSimplex {
     /** @brief Log-likelihood score after incorporating both fixed-region extensions. */
     s32 score;
     /** @brief Insert-facing trim boundary derived from the inner stem extension. */
+    s32 trim_pos;
+  };
+
+  /**
+   * @brief Cached fixed-flank contribution for one EPos.
+   *
+   * The score is a delta that can be added to each candidate's SID and other-flank score. The
+   * trim position is used for insert-facing stem extensions and is ignored for anchor scores.
+   */
+  struct CachedStemExtension {
+    s32 score;
     s32 trim_pos;
   };
 
@@ -346,11 +300,15 @@ class DemuxAndTrimSimplex {
    * @param record Read containing the candidate.
    * @param match SID seed match to extend and score.
    * @param bounds Per-read geometry and independent thresholds.
+   * @param cached_anchor_score Reusable outward-anchor score for this SPos, when available.
+   * @param cached_stem Reusable insert-facing stem contribution for this EPos, when available.
    * @return A scored candidate with its insert start, or std::nullopt if extension geometry is invalid.
    */
   std::optional<ScoredMatch> Score5pMatch(const FixedReadRecord& record,
                                           const MatchInfo& match,
-                                          const SearchBounds& bounds) const;
+                                          const SearchBounds& bounds,
+                                          std::optional<s32> cached_anchor_score,
+                                          std::optional<CachedStemExtension> cached_stem) const;
 
   /**
    * @brief Scores one 3' SID seed with its adjacent fixed-region extensions.
@@ -358,11 +316,15 @@ class DemuxAndTrimSimplex {
    * @param record Read containing the candidate.
    * @param match SID seed match to extend and score.
    * @param bounds Per-read geometry and independent thresholds.
+   * @param cached_stem Reusable insert-facing stem contribution for this SPos, when available.
+   * @param cached_anchor_score Reusable outward-anchor score for this EPos, when available.
    * @return A scored candidate with its insert end, or std::nullopt if extension geometry is invalid.
    */
   std::optional<ScoredMatch> Score3pMatch(const FixedReadRecord& record,
                                           const MatchInfo& match,
-                                          const SearchBounds& bounds) const;
+                                          const SearchBounds& bounds,
+                                          std::optional<CachedStemExtension> cached_stem,
+                                          std::optional<s32> cached_anchor_score) const;
 
   /**
    * @brief Searches the 5' region and retains only its highest-scoring valid candidate.
@@ -396,20 +358,6 @@ class DemuxAndTrimSimplex {
 
   /** @brief Complete the missing trim boundary of a uniquely assigned one-SID dual-index read. */
   void CompletePartialStem(const FixedReadRecord& record, const SearchBounds& bounds, TrimInfoSimplex& result) const;
-
-  /**
-   * @brief Extends a SID seed in both directions through its adjacent fixed regions.
-   *
-   * @param record Read containing the SID seed.
-   * @param match_info SID seed match that defines the extension boundaries.
-   * @param bw_dfa Classifier for sequence preceding the seed.
-   * @param fw_dfa Classifier for sequence following the seed.
-   * @return Classification results for both fixed-region extensions.
-   */
-  static PairedDFAResults ExtendCandidate(const FixedReadRecord& record,
-                                          const MatchInfo& match_info,
-                                          const DFAClassifier& bw_dfa,
-                                          const DFAClassifier& fw_dfa);
 
   /**
    * @brief Validates that the minimum read length can reach the configured score threshold.

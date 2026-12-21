@@ -9,6 +9,31 @@ The XOOS Analysis Pipeline consists of two components: the `xoosnf` Nextflow pip
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1]
+
+### Added
+
+- Add `enable_giraffe_chrm_wrapping` to select chrM-wrapped Giraffe resources and vg 1.77 personalization; it is enabled by default for the germline WGS profiles. When disabled, retain the vg 1.70 path and existing filtered resources.
+
+### Changed
+
+- Removed the `enable_bam_reheader` option and input BAM reheader processing. Pre-aligned BAM read-group headers are preserved, and the BAM `SM` tag is used for variant calling.
+- Pass the original one-or-more Mutect BAMs directly to somatic tumor-normal and tumor-only `phase_variants`, removing the pre-phasing BAM merge.
+- Pass the same indexed reference FASTA used by `filter_variants` to tumor-normal and tumor-only `phase_variants` invocations, as required by the updated phaser.
+- Align SVC summary-metric reporting with the `has_pass_variant` metric emitted by the small variant caller; update parser fixtures, workflow assertions, and stub outputs from the retired `qc_status` name and `pass`/`fail` values.
+
+### Fixed
+
+- Replaced the unavailable `jlumbroso/free-disk-space` action with a pinned `insightsengineering/disk-space-reclaimer` action in the nf-test, integration-small, and pipeline-download workflows, preserving disk-cleanup settings.
+- Fixed somatic tumor-only sample-type propagation so a `sample_type` provided in the samplesheet is passed correctly to `filter_variants`; omitted values continue to use automatic detection.
+- Dereferenced staged symlinks when rebuilding copy-number and MSI result directories, preventing published outputs from pointing into the Nextflow work directory.
+- Select the unfiltered Giraffe graph resources for pre-aligned BAM mitochondrial post-processing when pangenome personalization is enabled.
+- Limit mitochondrial Parabricks MutectCaller to the GPUs allocated by Nextflow through `--num-gpus`.
+
+### Known issues
+
+- The small-variant caller can accept a blocklist BED for germline mitochondrial calling, but the pipeline does not currently pass one, which may reduce calling performance.
+
 ## [1.2.0]
 
 ### Added
@@ -107,6 +132,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Added SBX-D Germline WGS, SBX-D Somatic Tumor/Normal WGS, SBX-D cfDNA WGS.
 
+### Changed
+
+- Updated the STR caller invocation to pass `--aligner giraffe` for `pb_giraffe` and `vg_giraffe` instead of the removed `--giraffe-input-bam` flag. For other aligners, the option is omitted so the caller infers the aligner from the BAM `@PG` header.
+
 <!-- Version comparison links -->
+[1.2.1]: https://github.com/Roche-AXELIOS/XOOS/compare/1.2.0...1.2.1
 [1.2.0]: https://github.com/Roche-AXELIOS/XOOS/compare/1.1.0...1.2.0
 [1.1.0]: https://github.com/Roche-AXELIOS/XOOS/releases/tag/1.1.0

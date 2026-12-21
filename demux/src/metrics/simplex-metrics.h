@@ -27,6 +27,8 @@ constexpr std::string_view kPartialSimplexReads = "partial_simplex_reads";
 constexpr std::string_view kBothSidDetectedReads = "both_sid_detected_reads";
 constexpr std::string_view kSidDiscordantReads = "sid_discordant_reads";
 constexpr std::string_view kSidConcordantReads = "sid_concordant_reads";
+constexpr std::string_view k5pSidPairOverride = "5p_sid_pair_override";
+constexpr std::string_view k3pSidPairOverride = "3p_sid_pair_override";
 constexpr std::string_view kUmiFailedReads = "umi_failed_reads";
 constexpr std::string_view kPerfectIndexReads = "perfect_index_reads";
 constexpr std::string_view kFullSimplexReadsPercentage = "full_simplex_reads_percentage";
@@ -110,7 +112,7 @@ struct SidCollisionHash {
  * thread to avoid communication between threads. Before reporting the metrics they should be
  * aggregated with SumTotal()
  */
-class SimplexMetrics {
+class SimplexMetrics {  // NOSONAR(S5414) -- public counters are part of the accumulator API.
  public:
   static SimplexMetrics& Instance();
 
@@ -145,6 +147,15 @@ class SimplexMetrics {
     };
 
     IncrementAdapterCount(AdapterMetric{record.sid, sf}, u64{1});
+
+    if constexpr (requires { record.sid_pair_override_5p; }) {
+      if (record.sid_pair_override_5p) {
+        ++sid_pair_override_5p_count;
+      }
+      if (record.sid_pair_override_3p) {
+        ++sid_pair_override_3p_count;
+      }
+    }
 
     // Adapter counts above are recorded for every read; the remaining metrics are per-SID, so
     // no-SID reads have nothing further to record.
@@ -326,6 +337,12 @@ class SimplexMetrics {
  public:
   /// Passing reads before assignment
   u64 preassign_passing_read_count{};
+
+  /// Reads where the selected concordant pair replaced the raw best 5' SID candidate.
+  u64 sid_pair_override_5p_count{};
+
+  /// Reads where the selected concordant pair replaced the raw best 3' SID candidate.
+  u64 sid_pair_override_3p_count{};
 
   /// The reads being written to the final FASTQ.
   u64 passing_read_count{};

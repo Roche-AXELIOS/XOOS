@@ -223,8 +223,8 @@ void WriteVcfMetricsFile(const fs::path& output_file,
     writer.AppendSampleMetadata(read_group);
   }
 
-  // QC pass/fail: fail when there are no output variants or no PASS variants.
-  const bool qc_pass = metrics.num_output_variants > 0 && metrics.num_pass_variants > 0;
+  // The output contains a PASS variant when at least one output variant has FILTER=PASS.
+  const bool has_pass_variant = metrics.num_pass_variants > 0;
 
   // Writer-bound emitters so each metric line reads as a single builder call.
   const auto add_row = [&writer](const std::string_view metric_name, const MetricRow& value) {
@@ -243,7 +243,7 @@ void WriteVcfMetricsFile(const fs::path& output_file,
                     std::string{kMetricColumnDenominator}});
 
   // Overall totals.
-  add_row(kMetricQcStatus, {.value = std::string{qc_pass ? kQcStatusPass : kQcStatusFail}});
+  add_row(kMetricHasPassVariant, {.value = std::string{has_pass_variant ? kHasPassVariantTrue : kHasPassVariantFalse}});
   add_row(kMetricPredictedSex, {.value = enum_util::FormatEnumName(predicted_sex)});
   add_row(kMetricSampleType,
           {.value = sample_type == SampleType::kAutoDetect ? std::string{util::kNA}

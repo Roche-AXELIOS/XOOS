@@ -14,21 +14,33 @@ config:
     secondaryColor: "#e8f5e9"
     tertiaryColor: "#f5f5f5"
 ---
-graph TD
+flowchart TD
+classDef input fill:#e3f2fd,stroke:#1565c0,stroke-width:2px;
+classDef process fill:#f3e5f5,stroke:#7b1fa2,stroke-width:2px;
+classDef artifact fill:#fff3e0,stroke:#ef6c00,stroke-width:2px;
+classDef output fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px;
   %% GATK output files
-  gatk_bam>BAM]
-  gatk_vcf>VCF]
+  tumor_input_bam[Tumor Input BAM]:::input
+  normal_input_bam[Normal Input BAM]:::input
+  gatk_bam[Assembly BAM]:::artifact
+  gatk_vcf[Assembly VCF]:::artifact
   %% resources
-  genome[(reference FASTA)]
-  popaf_vcf[(POPAF VCF)]
-  target_bed[(target BED)]
+  genome[(Reference FASTA)]:::input
+  popaf_vcf[(POPAF VCF)]:::input
+  pon_vcf[(PON VCF)]:::input
+  target_bed[(Target BED)]:::input
   %% tools
-  gatk[[GATK Mutect2]]
-  filter_variants[[filter_variants]]
+  gatk[Mutect]:::process
+  filter_variants[filter_variants]:::process
+  phase_variants[phase_variants]:::process
   %% SVC output files
-  somatic_model{{Somatic TN model}}
-  filtered_vcf{{filtered VCF}}
-  %% GATK Mutect2
+  somatic_model[(ML model)]:::input
+  filtered_vcf[Filtered VCF]:::output
+  phased_vcf[Phased VCF]:::output
+  %% Mutect
+  tumor_input_bam-->gatk
+  normal_input_bam-->gatk
+  genome-->gatk
   gatk-->gatk_bam
   gatk-->gatk_vcf
   %% filter_variants
@@ -36,6 +48,11 @@ graph TD
   gatk_vcf-->filter_variants
   genome-->filter_variants
   popaf_vcf-->filter_variants
+  pon_vcf-->filter_variants
   target_bed-->filter_variants
   somatic_model-->filter_variants
   filter_variants-->filtered_vcf
+  filtered_vcf-. optional phase .->phase_variants
+  gatk_bam-->phase_variants
+  genome-->phase_variants
+  phase_variants-->phased_vcf

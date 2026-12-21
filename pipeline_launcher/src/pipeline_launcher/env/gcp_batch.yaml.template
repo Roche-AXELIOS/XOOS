@@ -1,0 +1,42 @@
+# GCP Batch environment config template.
+# Google Cloud Batch environment template.
+# Copy this file to a user-owned <name>.yaml, replace every <PLACEHOLDER>
+# value, and select it via `--env /path/to/<name>.yaml`.
+# Also copy nextflow_config/env/gcp_batch.config.template to
+# <name>.config, fill in its placeholders, and update the config_files
+# reference below to point at it.
+
+# Execution backend. Leave as-is for GCP Batch.
+executor: gcp_batch
+
+# Nextflow `-profile` values. The first should match the profile block name
+# you define in the .config file (the <PROFILE_NAME> placeholder there).
+profiles:
+- <PROFILE_NAME>
+
+# Key-value pairs forwarded to Nextflow as `--key value`. Optional; remove
+# or extend as needed. xoos_registry sets the container registry base.
+pipeline_params:
+  enable_low_gpu_memory_mode: true
+  xoos_registry: <GCP_REGION>-docker.pkg.dev/<GCP_PROJECT_ID>
+
+# The rendered path must point to your filled-in .config, not the raw template.
+# CONFIG_PATH is absolute or relative to the launcher invocation directory.
+config_files:
+- '<CONFIG_PATH>'
+
+gcp_batch:
+  # GCP region the Batch jobs and GCS bucket live in.
+  region: <GCP_REGION>
+  # GCP project ID that owns the Batch jobs and bucket.
+  project_id: <GCP_PROJECT_ID>
+  # GCS bucket for pipeline work/output (no gs:// prefix).
+  gcs_bucket: <GCS_BUCKET>
+  # Container image used for the driver job.
+  driver_image: nextflow/nextflow:26.04.0
+  # Service account email the Batch jobs run as (needs GCS + Batch permissions).
+  execution_service_account: <GCP_SERVICE_ACCOUNT_EMAIL>
+  # Path to the gcloud CLI inside the driver image.
+  cli_path: /usr/lib/google-cloud-sdk/bin/gcloud
+  # Machine type for the driver (Nextflow head) VM. Tune for large runs.
+  driver_machine_type: <DRIVER_MACHINE_TYPE>

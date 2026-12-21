@@ -7,8 +7,6 @@
 #include <xoos/types/fs.h>
 #include <xoos/types/int.h>
 
-#include "core/hp-error-for-read.h"
-
 namespace xoos::alignment_metrics {
 
 /**
@@ -49,19 +47,6 @@ struct HpStat {
   u64 count_del{};    // number of reads that contain a deletion for this type of HP
   u64 count_indel{};  // number of reads that contain an insertion or deletion for this type of HP
   u64 count_sub{};    // number of reads that contain a substitution for this type of HP
-
-  // A vector of bit vector for each position in the homopolymer and for each read
-  // if the bit is set, then the read has an insertion at that position
-  std::vector<HpErrorByPosition> insertion_by_position;
-  // A vector of bit vector for each position in the homopolymer and for each read
-  // if the bit is set, then the read has a deletion at that position
-  std::vector<HpErrorByPosition> deletion_by_position;
-  // A vector of bit vector for each position in the homopolymer and for each read
-  // if the bit is set, then the read has a substitution at that position
-  std::vector<HpErrorByPosition> substitution_by_position;
-  // A vector of bit vector for each position in the homopolymer and for each read
-  // if the bit is set, then the read has an insertion or deletion at that position
-  std::vector<HpErrorByPosition> indel_by_position;
 
   // Total number of homopolymers of this type
   u64 hp_count{};

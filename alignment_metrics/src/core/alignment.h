@@ -8,7 +8,7 @@
 #include <xoos/types/int.h>
 
 #include "alignment-metrics-options.h"
-#include "core/hp-error-for-read.h"
+#include "core/read-homopolymer-profile.h"
 #include "core/supplementary-alignment.h"
 #include "metadata/alignment-metadata.h"
 #include "util/homopolymer-util.h"
@@ -73,20 +73,21 @@ struct Cigar {
  * This design allows efficient metric calculation on different views of the same alignment
  * without the overhead of creating new BAM records.
  */
-class Alignment {
+class Alignment {  // NOSONAR cpp:S5414
  public:
   // Alignment is a mutable data holder that is trimmed/updated in place during metric calculation;
   // its fields are intentionally public and accessed directly by the metrics workers.
   // NOLINTBEGIN(misc-non-private-member-variables-in-classes,cppcoreguidelines-non-private-member-variables-in-classes)
+
   // A non-owning pointer to the BAM alignment.
   bam1_t* alignment_ptr{};
   // Metadata for the alignment parsed from the read name and flags.
   AlignmentMetadata alignment_metadata{};
   // Base qualities and types for the read, including modified qualities/types based on homopolymer masking.
   ReadQualities qualities{};
-  // Homopolymer error profile for the read, keyed by reference position of start position of reference homopolymers
-  // covered by the read.
-  ankerl::unordered_dense::map<s64, HomopolymerErrorProfileForRead> hp_error_profile;
+  // Each entry represents a portion of the read that's aligned to a homopolymer region on the reference,
+  // keyed by the start position of the reference homopolymer.
+  ankerl::unordered_dense::map<s64, ReadHomopolymerProfile> read_homopolymers;
 
   /**
    * CIGAR operations for the alignment.
@@ -176,9 +177,11 @@ class Alignment {
    *        supplementary_aligned_bases only when its reference span overlaps a region of interest.
    *        When no BED file was supplied, every supplementary alignment contributes without an
    *        overlap check.
+   * @param label_of_interest Supplementary alignments must overlap a region with this label to be counted.
    */
   SoftClipBaseCounts CountSoftClippedBasesWithSupplementary(const SaTagFilter& filter,
-                                                            const RegionLookupTable& regions_of_interest) const;
+                                                            const RegionLookupTable& regions_of_interest,
+                                                            u16 label_of_interest) const;
 
  private:
   /**

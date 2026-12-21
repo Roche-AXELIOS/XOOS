@@ -1,6 +1,7 @@
 add_default_library(alignment_metrics_core
         core/alignment.cpp
-        core/hp-error-for-read.cpp
+        core/alt-allele.cpp
+        core/read-homopolymer-profile.cpp
         core/interval.cpp
         core/region-labels-set.cpp
         core/pileup.cpp

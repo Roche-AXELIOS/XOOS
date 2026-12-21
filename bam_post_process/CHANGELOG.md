@@ -1,6 +1,10 @@
 <!-- markdownlint-disable MD024 -->
 
-# Release notes
+# Changelog
+
+## [1.2.1]
+
+No changes.
 
 ## [1.2.0]
 
@@ -11,4 +15,5 @@
 - Added unit tests for recruitment, GAF processing, coverage initialization, length normalization, and abundance estimation.
 
 <!-- Version comparison links -->
+[1.2.1]: https://github.com/Roche-AXELIOS/XOOS/compare/1.2.0...1.2.1
 [1.2.0]: https://github.com/Roche-AXELIOS/XOOS/compare/1.1.0...1.2.0

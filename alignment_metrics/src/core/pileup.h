@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+#include <span>
 #include <string>
 
 #include <ankerl/unordered_dense.h>
@@ -8,8 +10,9 @@
 #include <xoos/types/int.h>
 #include <xoos/types/vec.h>
 
+#include "core/alt-allele.h"
 #include "core/error-counts.h"
-#include "core/hp-error-for-read.h"
+#include "core/read-homopolymer-profile.h"
 #include "metadata/alignment-metadata.h"
 #include "metrics/metrics.h"
 #include "metrics/stratified-metrics.h"
@@ -61,7 +64,7 @@ class ErrorProfile {
   CountsByErrorTypeAndReadProperty<u32> _total_errors{};
   vec<CountsByErrorTypeAndReadProperty<u32>> _errors_by_cluster_size;
   ankerl::unordered_dense::map<u16, CountsByReadProperty<u32>> _errors_by_substitution_type;
-  ankerl::unordered_dense::map<std::string, CountsByErrorType<u32>> _alt_counts;
+  ankerl::unordered_dense::map<AltAllele, u32, AltAlleleHash> _alt_counts;
   ankerl::unordered_dense::map<u8, MismatchCounts<u32>> _qscore_stats;
   u32 _inserted_bases{};
   u32 _deleted_bases{};
@@ -121,7 +124,7 @@ class ErrorProfile {
 
   const ankerl::unordered_dense::map<u8, MismatchCounts<u32>>& GetQscoreStats() const;
 
-  const ankerl::unordered_dense::map<std::string, CountsByErrorType<u32>>& GetAltAlleleCounts() const;
+  const ankerl::unordered_dense::map<AltAllele, u32, AltAlleleHash>& GetAltAlleleCounts() const;  // NOSONAR cpp:S5536
 
   u32 GetInsertedBases() const;
 
@@ -141,6 +144,10 @@ struct ReferenceContext {
    * when homopolymer metrics are being tracked.
    */
   u8 hp_length{0};
+  /**
+   * Labels of regions that cover every position in this homopolymer.
+   */
+  u16 hp_labels{0};
   /**
    * The position of this profile within the homopolymer (0-indexed).
    */
@@ -163,41 +170,22 @@ struct ReferenceContext {
  * is still created but only the `relative_position_within_hp` field is set to allow back-referencing to the
  * first base of the homopolymer.
  */
-class HomopolymerErrorProfile {
-  vec<HpErrorByPosition> _insertions_by_position;
-  vec<HpErrorByPosition> _deletions_by_position;
-  vec<HpErrorByPosition> _substitutions_by_position;
-  vec<HpErrorByPosition> _indels_by_position;
-
-  /**
-   * Get the number of reads with an alt allele (mismatch or indel with respect to the reference) at a specific position
-   * within the homopolymer.
-   * @param hp_errors_by_position Vector of bit vectors indicating error positions for each read.
-   * @param position The position within the homopolymer to check for alt alleles.
-   */
-  static u32 HpGetAltCountAtPosition(const vec<HpErrorByPosition>& hp_errors_by_position, u8 position);
-  /**
-   * Clear error flags at a specific position within the homopolymer across all reads.
-   * @param hp_errors_by_position Vector of bit vectors indicating error positions for each read.
-   * @param position The position within the homopolymer to clear errors for.
-   */
-  static void HpClearErrorsAtPosition(vec<HpErrorByPosition>& hp_errors_by_position, u8 position);
-  /**
-   * Get the number of reads that have any type of error (insertion, deletion, or substitution) at any position within
-   * the homopolymer.
-   * @param hp_errors_by_position Vector of bit vectors indicating error positions for each read.
-   */
-  static u32 HpGetNumberOfReadsWithErrors(const vec<HpErrorByPosition>& hp_errors_by_position);
-
- public:
+struct HomopolymerProfile {
   /**
    * Reset all error counts and statistics to their initial state.
    */
   void Reset();
-
-  // HomopolymerErrorProfile is an aggregation struct whose counters are updated in place while reads
-  // are processed; these fields are intentionally public.
-  // NOLINTBEGIN(misc-non-private-member-variables-in-classes,cppcoreguidelines-non-private-member-variables-in-classes)
+  /**
+   * Add a read's homopolymer profile to this homopolymer profile.
+   */
+  void AddReadHomopolymerProfile(const ReadHomopolymerProfile& read_hp_profile, bool allow_heterogeneous_insertions);
+  /**
+   * Retrieve the homopolymer errors for an effective read with errors.
+   * @param error_read_index The index among effective reads with errors.
+   * @return A span of `HpAltAllele` representing the errors for the specified read.
+   * @throws std::out_of_range if the index is invalid.
+   */
+  std::span<const HpAltAllele> GetHpErrorsForErrorRead(size_t error_read_index) const;
 
   /**
    * The number of reads that cover this homopolymer position.
@@ -224,40 +212,18 @@ class HomopolymerErrorProfile {
    * pass quality and type filters and do not have discordant bases within the homopolymer.
    */
   u32 effective_reads{0};
-  // NOLINTEND(misc-non-private-member-variables-in-classes,cppcoreguidelines-non-private-member-variables-in-classes)
   /**
-   * Update the error counts associated with this homopolymer based on the per-read error profile.
-   * @param hp_error_profile_for_read The homopolymer error profile for a single read.
+   * Start offsets in `effective_hp_errors` for effective reads with errors.
+   * Effective reads without errors have no entry; the last read ends at `effective_hp_errors.size()`.
    */
-  void AddErrorCounts(const HomopolymerErrorProfileForRead& hp_error_profile_for_read);
+  vec<u32> effective_hp_error_offsets_by_read;
   /**
-   * Filter out errors at positions within the homopolymer that have an alt allele fraction greater than the specified
-   * threshold, provided the effective coverage meets the minimum depth requirement.
-   * @param min_depth Minimum effective coverage required to apply filtering.
-   * @param max_alt_allele_fraction Maximum alt allele fraction allowed to retain errors at a position.
-   * @param hp_length The length of the homopolymer region.
+   * The actual homopolymer errors observed for each effective read.
+   * This is a flattened list of all errors across all effective reads
+   * and can be used in conjunction with `effective_hp_error_offsets_by_read` to determine which errors belong to which
+   * read.
    */
-  void FilterErrorsByAltAlleleFraction(u32 min_depth, f64 max_alt_allele_fraction, u8 hp_length);
-  /**
-   * Get the number of reads with a substitution at any position within the homopolymer.
-   * @return The number of reads with a substitution.
-   */
-  u32 GetSubstitutionCount() const;
-  /**
-   * Get the number of reads with an insertion at any position within the homopolymer.
-   * @return The number of reads with an insertion.
-   */
-  u32 GetInsertionCount() const;
-  /**
-   * Get the number of reads with a deletion at any position within the homopolymer.
-   * @return The number of reads with a deletion.
-   */
-  u32 GetDeletionCount() const;
-  /**
-   * Get the number of reads with an indel (insertion or deletion) at any position within the homopolymer.
-   * @return The number of reads with an indel.
-   */
-  u32 GetIndelCount() const;
+  vec<HpAltAllele> effective_hp_errors;
 };
 
 /**
@@ -294,12 +260,12 @@ struct Pileup {
    */
   ErrorProfile error_profile;
   /**
-   * The homopolymer error profile for this pileup position, if the position is the first base of a homopolymer.
-   * For positions that are part of a homopolymer but not the first base, all fields except
+   * The homopolymer error and coverage count profile for this pileup position, if the position is the first base of a
+   * homopolymer. For positions that are part of a homopolymer but not the first base, all fields except
    * `relative_position_within_hp` are left uninitialized. The `relative_position_within_hp` field is set so that it can
    * be used as a back-reference to the first base of the homopolymer when processing reads.
    */
-  HomopolymerErrorProfile hp_error_profile;
+  HomopolymerProfile hp_profile;
 };
 
 /**
@@ -333,14 +299,17 @@ void UpdateCoverageUniformityHistogram(const vec<Pileup>& pileups, const SuperRe
  * @param super_region The `SuperRegion` whose subregions carry the label routing information.
  * @param metrics The `StratifiedMetrics` object to update with aggregated data.
  * @param min_depth Minimum depth required to include a position in accuracy metrics aggregation.
- * @param max_alt_allele_fraction Maximum alt allele fraction allowed to include a position in accuracy metrics
- * aggregation.
+ * @param max_alt_allele_fraction Maximum alt allele fraction allowed to include a position in base-level accuracy
+ * metrics aggregation.
+ * @param max_alt_allele_fraction_in_homopolymer Maximum alt allele fraction allowed to include an error in
+ * homopolymer accuracy metrics aggregation.
  */
 void AggregateMetricsFromPileups(const vec<Pileup>& pileups,
                                  const SuperRegion& super_region,
                                  StratifiedMetrics& metrics,
                                  u32 min_depth,
-                                 f64 max_alt_allele_fraction);
+                                 f64 max_alt_allele_fraction,
+                                 f64 max_alt_allele_fraction_in_homopolymer);
 
 /**
  * Convenience overload that aggregates every valid pileup into a single (label-agnostic) Metrics
@@ -349,6 +318,7 @@ void AggregateMetricsFromPileups(const vec<Pileup>& pileups,
 void AggregateMetricsFromPileups(const vec<Pileup>& pileups,
                                  Metrics& metrics,
                                  u32 min_depth,
-                                 f64 max_alt_allele_fraction);
+                                 f64 max_alt_allele_fraction,
+                                 f64 max_alt_allele_fraction_in_homopolymer);
 
 }  // namespace xoos::alignment_metrics

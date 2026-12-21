@@ -66,9 +66,10 @@ ReadMetrics& ReadMetrics::operator+=(const ReadMetrics& other) {
 void ReadMetrics::AddRead(const Alignment& alignment,
                           const AlignmentMetadata& alignment_metadata,
                           const bool passed_filter,
-                          const RegionLookupTable& regions_of_interest) {
+                          const RegionLookupTable& regions_of_interest,
+                          const u16 label_of_interest) {
   // Call the more general AddRead with a default SaTagFilter that does not filter any supplementary alignments
-  AddRead(alignment, alignment_metadata, SaTagFilter{}, passed_filter, regions_of_interest);
+  AddRead(alignment, alignment_metadata, SaTagFilter{}, passed_filter, regions_of_interest, label_of_interest);
 }
 
 /**
@@ -89,7 +90,8 @@ void ReadMetrics::AddRead(const Alignment& alignment,
                           const AlignmentMetadata& alignment_metadata,
                           const SaTagFilter& sa_tag_filter,
                           const bool passed_filter,
-                          const RegionLookupTable& regions_of_interest) {
+                          const RegionLookupTable& regions_of_interest,
+                          const u16 label_of_interest) {
   const u32 read_length = alignment.read_length;
   // If a read has no length (e.g. after trimming), it is not counted
   if (read_length == 0) {
@@ -114,7 +116,7 @@ void ReadMetrics::AddRead(const Alignment& alignment,
     // Soft-clip-derived counts only make sense for a mapped primary alignment, which carries the full
     // read and the SA tag describing its supplementary alignments.
     const SoftClipBaseCounts softclip_counts =
-        mapped ? alignment.CountSoftClippedBasesWithSupplementary(sa_tag_filter, regions_of_interest)
+        mapped ? alignment.CountSoftClippedBasesWithSupplementary(sa_tag_filter, regions_of_interest, label_of_interest)
                : SoftClipBaseCounts{};
     const ReadBaseCounts base_counts{
         .read_length = read_length,
@@ -386,7 +388,7 @@ void ReadMetrics::UpdateUnmappedReadMetrics(const io::AlignmentReader& alignment
     const AlignmentMetadata alignment_metadata = CreateAlignmentMetadata(alignment.alignment_ptr, false);
     // Unmapped reads carry no supplementary alignments, so the regions of interest are never
     // consulted; an empty dummy table is passed to satisfy the AddRead signature.
-    AddRead(alignment, alignment_metadata, passed_filter, empty_region_lookup_table);
+    AddRead(alignment, alignment_metadata, passed_filter, empty_region_lookup_table, kDefaultRegionLabel);
   }
   _unmapped_metrics_updated = true;
 }

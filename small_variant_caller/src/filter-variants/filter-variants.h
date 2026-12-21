@@ -75,6 +75,7 @@ struct FilterVariantsParam {
   std::optional<std::string> tumor_sample_name;
   f32 snv_min_ml_score{};
   f32 indel_min_ml_score{};
+  std::optional<f32> min_qual_af_rescue;
   u32 min_tumor_support{};
   u32 max_normal_support{};
   // tumor-only-wgs: minimum single-sample alt support hard-filter threshold.
@@ -139,16 +140,6 @@ using GermlineScoreCalculator = std::function<Genotype(const vec<f64>&)>;
  * Call `header->Sync()` after this (and any other header edits) before reading metadata (e.g. `GetFieldMetadata()`).
  */
 void ReplacePopafInfoLine(const io::VcfHeaderPtr& header);
-
-/**
- * @brief Select chromosome median depths used for biological sex prediction.
- * @details Tumor-normal WGS predicts sex from the tumor sample; all other workflows use the normal or
- * single-sample depths stored in ChromMedianDepth::normal.
- * @param chrom_median_dp Per-sample chromosome median depths.
- * @param workflow Active filtering workflow.
- * @return Non-owning reference to the selected chromosome-to-depth map.
- */
-const StrUnorderedMap<u32>& SelectSexPredictionMedianDp(const ChromMedianDepth& chrom_median_dp, Workflow workflow);
 
 void FilterVariants(const FilterVariantsParam& param);
 
@@ -288,7 +279,7 @@ class FilterVariantsClass {
   void WriteVcfOutput(const fs::path& header_file, const vec<fs::path>& region_files) const;
 
   /**
-   * @brief Compute and write VCF-based QC metrics for the run.
+   * @brief Compute and write VCF-based summary metrics for the run.
    *
    * Counts input variants from the input VCF and output/PASS/genotype/Ti-Tv/FILTER metrics from the
    * final output VCF, then writes them to `_param.metrics_output`. A no-op when no metrics path is set.

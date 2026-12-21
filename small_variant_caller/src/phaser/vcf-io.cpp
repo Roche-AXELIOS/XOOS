@@ -8,7 +8,6 @@
 #include <numeric>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -17,15 +16,11 @@
 
 #include <fmt/format.h>
 #include <fmt/ranges.h>
-#include <htslib/sam.h>
 #include <htslib/tbx.h>
 #include <htslib/vcf.h>
 
-#include <xoos/io/alignment-reader.h>
+#include <xoos/error/error.h>
 #include <xoos/io/fasta-reader.h>
-#include <xoos/io/htslib-util/htslib-ptr.h>
-#include <xoos/io/htslib-util/htslib-util.h>
-#include <xoos/io/htslib-util/read-util.h>
 #include <xoos/io/metadata-util.h>
 #include <xoos/io/vcf/vcf-header.h>
 #include <xoos/io/vcf/vcf-reader.h>
@@ -110,139 +105,21 @@ bool IsSnvOnlyBlock(const vec<s32>& sorted_indices, const vec<Variant>& variants
                              [&variants](const s32 vi) { return variants[static_cast<size_t>(vi)].IsSnv(); });
 }
 
-// Extract reference bases from a BAM read at given reference positions.
-// Walks the CIGAR to map reference positions to query bases.
-// Returns the reference-aligned bases (matches only, skipping insertions).
-std::string ExtractRefBasesFromRead(bam1_t* const aln, const s64 ref_start, const s64 ref_end) {
-  const u8* const seq = bam_get_seq(aln);
-  const std::span<const u32> cigar{bam_get_cigar(aln), aln->core.n_cigar};
-
-  std::string result(static_cast<size_t>(ref_end - ref_start), 'N');
-  s64 rpos = aln->core.pos;
-  s64 qpos = 0;
-
-  for (const u32 cigar_op : cigar) {
-    const auto op = static_cast<s32>(bam_cigar_op(cigar_op));
-    const auto len = static_cast<s32>(bam_cigar_oplen(cigar_op));
-
-    if (op == BAM_CMATCH || op == BAM_CEQUAL || op == BAM_CDIFF) {
-      for (s32 j = 0; j < len; ++j) {
-        if (rpos >= ref_start && rpos < ref_end) {
-          result[static_cast<size_t>(rpos - ref_start)] = io::GetBase(seq, static_cast<u32>(qpos));
-        }
-        ++rpos;
-        ++qpos;
-      }
-    } else if (op == BAM_CINS || op == BAM_CSOFT_CLIP) {
-      qpos += len;
-    } else if (op == BAM_CDEL || op == BAM_CREF_SKIP) {
-      rpos += len;
-    }
-    if (rpos >= ref_end) {
-      break;
-    }
-  }
-  return result;
-}
-
-// Fetch reference sequence for a region from the BAM by finding a spanning read.
-// Falls back to 'N' if no suitable read is found.
-std::string FetchRefFromBam(const io::AlignmentReader& bam_handle,
-                            const std::string& chrom,
-                            const s64 ref_start,
-                            const s64 ref_end) {
-  // A run of N of the requested length, used when the reference cannot be resolved.
-  const auto n_fill = [ref_start, ref_end] { return std::string(static_cast<size_t>(ref_end - ref_start), 'N'); };
-
-  if (bam_handle.bam_file == nullptr || bam_handle.hdr == nullptr || bam_handle.idx == nullptr) {
-    return n_fill();
-  }
-
-  const s32 tid = sam_hdr_name2tid(bam_handle.hdr.get(), chrom.c_str());
-  if (tid < 0) {
-    return n_fill();
-  }
-
-  // unique_ptr with custom deleter adopts the htslib C-API pointer; make_unique cannot be used.
-  const io::HtsItrPtr iter{sam_itr_queryi(bam_handle.idx.get(), tid, ref_start, ref_end)};  // NOSONAR(cpp:M23_286)
-  std::string result;
-
-  if (iter != nullptr) {
-    const io::Bam1Ptr aln_ptr = io::BamInit1();
-    bam1_t* const aln = aln_ptr.get();
-    while (sam_itr_next(bam_handle.bam_file.get(), iter.get(), aln) >= 0) {
-      // htslib BAM_F* flag constants are signed int macros; cast to unsigned so the mask is a
-      // clean unsigned bitwise op (matches compute-bam-region-features.cpp).
-      static constexpr auto kSkipMask =
-          static_cast<u32>(BAM_FUNMAP) | static_cast<u32>(BAM_FSECONDARY) | static_cast<u32>(BAM_FSUPPLEMENTARY);
-      if ((static_cast<u32>(aln->core.flag) & kSkipMask) != 0) {
-        continue;
-      }
-      // Need a read that spans the entire region.
-      if (aln->core.pos <= ref_start && bam_endpos(aln) >= ref_end) {
-        result = ExtractRefBasesFromRead(aln, ref_start, ref_end);
-        if (!result.contains('N')) {
-          // Found a clean spanning read.
-          break;
-        }
-      }
-    }
-  }
-
-  if (result.empty()) {
-    return n_fill();
-  }
-  return result;
-}
-
 // Build the reference backbone spanning [block_start, block_end) for a phase block.
-// When an indexed FASTA is supplied, it is authoritative because a phase block can span positions
-// that no single read covers. The BAM path remains a fallback for callers without a reference.
-// Returns an empty string when gaps cannot be resolved.
-std::string BuildRefBackbone(const vec<s32>& sorted_indices,
-                             const vec<Variant>& variants,
-                             io::FastaReader* const fasta_reader,
-                             const io::AlignmentReader& bam_handle,
+std::string BuildRefBackbone(io::FastaReader& fasta_reader,
                              const std::string& chrom,
                              const s64 block_start,
                              const s64 block_end) {
-  if (fasta_reader != nullptr) {
-    try {
-      const std::string reference = fasta_reader->GetSequence(chrom, block_start, block_end);
-      if (reference.size() == static_cast<size_t>(block_end - block_start)) {
-        return reference;
-      }
-      Logging::Warn("Reference sequence length mismatch for {}:{}-{}", chrom, block_start + 1, block_end);
-    } catch (const std::exception& e) {  // NOSONAR(cpp:S1181) — reference fetch failure has a safe BAM fallback
-      Logging::Warn(
-          "Failed to fetch reference sequence for {}:{}-{} ({})", chrom, block_start + 1, block_end, e.what());
+  try {
+    const std::string reference = fasta_reader.GetSequence(chrom, block_start, block_end);
+    if (reference.size() == static_cast<size_t>(block_end - block_start)) {
+      return reference;
     }
+    Logging::Warn("Reference sequence length mismatch for {}:{}-{}", chrom, block_start + 1, block_end);
+  } catch (const std::exception& e) {  // NOSONAR(cpp:S1181)
+    Logging::Warn("Failed to fetch reference sequence for {}:{}-{} ({})", chrom, block_start + 1, block_end, e.what());
   }
-
-  std::string ref_backbone(static_cast<size_t>(block_end - block_start), 'N');
-  for (const s32 vi : sorted_indices) {
-    const auto& v = variants[static_cast<size_t>(vi)];
-    const auto offset = static_cast<size_t>(v.pos - block_start);
-    for (size_t i = 0; i < v.ref.size() && (offset + i) < ref_backbone.size(); ++i) {
-      ref_backbone[offset + i] = v.ref[i];
-    }
-  }
-
-  // Fill remaining gap positions from the BAM, if one is available.
-  if (ref_backbone.contains('N') && bam_handle.bam_file != nullptr) {
-    const std::string bam_ref = FetchRefFromBam(bam_handle, chrom, block_start, block_end);
-    for (size_t i = 0; i < ref_backbone.size() && i < bam_ref.size(); ++i) {
-      if (ref_backbone[i] == 'N') {
-        ref_backbone[i] = bam_ref[i];
-      }
-    }
-  }
-
-  // If gaps remain, the reference could not be resolved.
-  if (ref_backbone.contains('N')) {
-    return {};
-  }
-  return ref_backbone;
+  return {};
 }
 
 // Append the contribution of a single overlapping variant (v.pos < cursor) to merged_alt,
@@ -318,8 +195,7 @@ std::string BuildMergedAlt(const vec<s32>& sorted_indices,
 // Returns {merged_ref, merged_alt} or empty strings if merging is not possible.
 std::pair<std::string, std::string> BuildMergedAlleles(const vec<s32>& sorted_indices,
                                                        const vec<Variant>& variants,
-                                                       io::FastaReader* const fasta_reader,
-                                                       const io::AlignmentReader& bam_handle) {
+                                                       io::FastaReader& fasta_reader) {
   if (sorted_indices.size() < kMinBlockSize) {
     return {"", ""};
   }
@@ -333,8 +209,7 @@ std::pair<std::string, std::string> BuildMergedAlleles(const vec<s32>& sorted_in
     block_end = std::max(block_end, variants[static_cast<size_t>(vi)].EndPos());
   }
 
-  const std::string merged_ref =
-      BuildRefBackbone(sorted_indices, variants, fasta_reader, bam_handle, chrom, block_start, block_end);
+  const std::string merged_ref = BuildRefBackbone(fasta_reader, chrom, block_start, block_end);
   if (merged_ref.empty()) {
     return {"", ""};
   }
@@ -445,7 +320,6 @@ struct WriteContext {
   std::unordered_set<s32>& merged_away;
   std::unordered_map<s32, io::VcfRecordPtr>& merged_by_first_idx;
   io::FastaReader* fasta_reader;
-  io::AlignmentReader& bam_handle;
   s32 n_samples;
   s32 tumor_idx;
   bool merge_enabled;
@@ -473,8 +347,7 @@ void MergeBlock(WriteContext& ctx,
                 const s32 ps,
                 const std::string& pid,
                 const std::string& mnv_tag) {
-  const auto [merged_ref, merged_alt] =
-      BuildMergedAlleles(sorted_indices, ctx.variants, ctx.fasta_reader, ctx.bam_handle);
+  const auto [merged_ref, merged_alt] = BuildMergedAlleles(sorted_indices, ctx.variants, *ctx.fasta_reader);
   if (merged_ref.empty() || merged_alt.empty()) {
     Logging::Debug("Could not merge block at {}:{}", first_var.chrom, first_var.pos + 1);
     return;
@@ -578,34 +451,12 @@ vec<io::VcfRecordPtr> CloneOutputRecords(const VcfData& vcf_data, const io::VcfH
   return out_records;
 }
 
-// Open the BAM used to fill gaps between phased variants, if merging has been requested.
-io::AlignmentReader OpenMergeBam(const Params& params, const bool merge_enabled) {
-  io::AlignmentReader bam_handle;
-  if (!merge_enabled || params.bam_path.empty()) {
-    return bam_handle;
+// Open the required indexed FASTA used as the complete backbone for phased variant merging.
+std::unique_ptr<io::FastaReader> OpenMergeFasta(const Params& params) {
+  if (params.ref_path.empty()) {
+    throw error::Error("An indexed reference genome is required for phase_variants");
   }
-
-  try {
-    bam_handle = io::OpenAlignmentReader(params.bam_path);
-  } catch (const std::exception& e) {  // NOSONAR(cpp:S1181)
-    // A BAM is optional for merging; continue without read-derived gap filling when it cannot be opened.
-    Logging::Warn("Failed to open BAM for merge gap-filling: {} ({})", params.bam_path.string(), e.what());
-  }
-  return bam_handle;
-}
-
-// Open the indexed FASTA used as a complete backbone for phased variant merging, if available.
-std::unique_ptr<io::FastaReader> OpenMergeFasta(const Params& params, const bool merge_enabled) {
-  if (!merge_enabled || params.ref_path.empty()) {
-    return nullptr;
-  }
-
-  try {
-    return std::make_unique<io::FastaReader>(params.ref_path.string());
-  } catch (const std::exception& e) {  // NOSONAR(cpp:S1181) — reference failure degrades to BAM fallback
-    Logging::Warn("Failed to open reference FASTA for merge gap-filling: {} ({})", params.ref_path.string(), e.what());
-  }
-  return nullptr;
+  return std::make_unique<io::FastaReader>(params.ref_path.string());
 }
 
 // Annotate and optionally merge every phase block in the input.
@@ -772,11 +623,8 @@ void WriteVcf(const fs::path& output_path,
   // written in position (before that component's location) rather than appended at the end.
   std::unordered_map<s32, io::VcfRecordPtr> merged_by_first_idx;
 
-  // Open optional resources used to reconstruct merged alleles.
-  io::AlignmentReader bam_handle = OpenMergeBam(params, merge_enabled);
-
-  // The reference provides a complete backbone across gaps that may not be covered by one read.
-  std::unique_ptr<io::FastaReader> fasta_reader = OpenMergeFasta(params, merge_enabled);
+  // The reference provides the complete backbone across all merged variant blocks.
+  std::unique_ptr<io::FastaReader> fasta_reader = OpenMergeFasta(params);
 
   WriteContext ctx{.vcf_data = vcf_data,
                    .variants = variants,
@@ -786,7 +634,6 @@ void WriteVcf(const fs::path& output_path,
                    .merged_away = merged_away,
                    .merged_by_first_idx = merged_by_first_idx,
                    .fasta_reader = fasta_reader.get(),
-                   .bam_handle = bam_handle,
                    .n_samples = vcf_data.header->GetNumSamples(),
                    .tumor_idx = vcf_data.tumor_sample_idx,
                    .merge_enabled = merge_enabled,

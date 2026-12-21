@@ -426,4 +426,4 @@ for other parameters.
 
 Use the resulting VCF and realigned BAM with
 `filter_variants tumor-only-wgs`, together with the indexed PON VCF generated
-as described in [Generate a Panel of Normals](usage-generate-pon.md).
+as described in [Generate a Panel of Normals](usage-panel-of-normals.md).

@@ -14,6 +14,7 @@ namespace xoos::alignment_metrics {
  * vector (one bit per label), so at most 16 labels can be tracked.
  */
 constexpr size_t kMaxLabels = 16;
+constexpr u16 kDefaultRegionLabel = 0b1;
 
 /**
  * Maps region-label names to bit positions in a `u16` bit vector and back.

@@ -118,8 +118,12 @@ class MetricsWorker {
     }
     // After processing all alignments, finalize the metrics for the region. Aggregation routes each
     // valid pileup / subregion into the label containers indicated by its label bit vector.
-    AggregateMetricsFromPileups(
-        _pileups, super_region, *_labeled_metrics, _options.min_depth, _options.max_alt_allele_fraction);
+    AggregateMetricsFromPileups(_pileups,
+                                super_region,
+                                *_labeled_metrics,
+                                _options.min_depth,
+                                _options.max_alt_allele_fraction,
+                                _options.max_alt_allele_fraction_in_homopolymer);
     // Update mean coverage histogram for coverage uniformity metrics
     UpdateCoverageUniformityHistogram(_pileups, super_region, *_labeled_metrics);
   }
@@ -159,13 +163,6 @@ class MetricsWorker {
   RefPosQueryPosPair HandleDeletionCigar(Alignment& alignment, s64 ref_pos, u32 query_pos, u32 cigar_len);
 
   /**
-   * Handle homopolymer errors for the given alignment, updating the homopolymer error statistics accordingly.
-   * This method is called after processing all CIGAR operations for the alignment to aggregate homopolymer error
-   * information within the `Alignment` object.
-   */
-  void HandleHomopolymerErrors(const Alignment& alignment);
-
-  /**
    * Retrieve the first (label index 0) metrics container calculated by this worker. In non-stratified
    * mode this is the sole container; in stratified mode it is the container for the first label. Most
    * callers should prefer GetStratifiedMetrics().
@@ -197,11 +194,18 @@ class MetricsWorker {
 
  private:
   /**
-   * Increment total and spanning homopolymer coverage for the homopolymer positions covered by this read, and mark the
-   * read's per-homopolymer error profiles that qualify for spanning coverage.
+   * Finalize the homopolymer error counts for the given alignment by updating the pileup
+   * with the read's homopolymer error information. Read homopolymers that don't fully span
+   * the reference homopolymers and those with low-quality bases are excluded from the error
+   * profile.
    */
-  void UpdateHomopolymerSpanningCoverage(Alignment& alignment, s64 ref_pos);
-
+  void FinalizeHomopolymerErrorCounts(const Alignment& alignment);
+  /**
+   * Find portions of the read that overlap with reference homopolymer regions,
+   * create a record of each read homopolymer, and mark those that fully span the reference homopolymer region,
+   * incrementing the total and spanning homopolymer coverage within the pileup.
+   */
+  void FindReadHomopolymers(Alignment& alignment, s64 ref_pos);
   /**
    * Record the entire alignment to read-level metrics
    */
@@ -225,11 +229,11 @@ class MetricsWorker {
   void RecordMatch(Pileup& pileup, const Alignment& alignment, s64 rpos, u32 query_pos, u32 query_offset);
 
   /**
-   * Record homopolymer error information for a single matched base into the pileup's homopolymer error profile.
-   * `query_offset` is the offset of the base within the current CIGAR operation (added to `query_pos`).
+   * Record a single matched/mismatched base that occurs within a homopolymer into the alignment's read homopolymer
+   * profile.
    */
-  void RecordMatchHomopolymerError(
-      const Pileup& pileup, Alignment& alignment, s64 rpos, u32 query_pos, u32 query_offset);
+  void RecordMatchInHomopolymer(
+      Alignment& alignment, u8 relative_position_within_hp, s64 rpos, u32 query_pos, u32 query_offset);
 
   /**
    * Record insertion into the given pileup.
@@ -238,24 +242,25 @@ class MetricsWorker {
       Pileup& pileup, const Alignment& alignment, const std::string& inserted_seq, u32 query_pos, u32 cigar_len);
 
   /**
-   * Record homopolymer error information for an insertion into the pileup's homopolymer error profile.
+   * Record an insertion that occurs within a homopolymer into the alignment's read homopolymer profile.
    */
-  void RecordInsertionHomopolymerError(const Pileup& pileup,
-                                       Alignment& alignment,
-                                       s64 ref_pos,
-                                       const std::string& inserted_seq,
-                                       u32 query_pos,
-                                       u32 cigar_len) const;
+  void RecordInsertionInHomopolymer(Alignment& alignment,
+                                    u8 relative_position_within_hp,
+                                    s64 ref_pos,
+                                    const std::string& inserted_seq,
+                                    u32 query_pos,
+                                    u32 cigar_len);
 
   /**
    * Record deletion into the given pileup.
    */
-  void RecordDeletion(Pileup& pileup, const Alignment& alignment, s64 ref_pos, u32 query_pos, u32 cigar_len);
+  void RecordDeletion(Pileup& pileup, const Alignment& alignment, const std::string& deleted_seq, u32 query_pos) const;
 
   /**
-   * Record homopolymer error information for a deletion into the pileup's homopolymer error profile.
+   * Record a deletion that occurs within a homopolymer into the alignment's read homopolymer profile.
    */
-  void RecordDeletionHomopolymerError(const Pileup& pileup, Alignment& alignment, s64 ref_pos, u32 query_pos);
+  void RecordDeletionInHomopolymer(
+      Alignment& alignment, u8 relative_position_within_hp, s64 ref_pos, const std::string& deleted_seq, u32 query_pos);
 
   /**
    * A pileup vector that holds depth, error, and homopolymer error profiles for each position in the current super

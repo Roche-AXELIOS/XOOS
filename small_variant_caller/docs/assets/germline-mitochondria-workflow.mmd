@@ -1,0 +1,40 @@
+---
+config:
+  htmlLabels: false
+  theme: base
+  themeVariables:
+    background: "#ffffff"
+    primaryColor: "#e3f2fd"
+    primaryBorderColor: "#90caf9"
+    primaryTextColor: "#1a1a1a"
+    lineColor: "#546e7a"
+    edgeLabelBackground: "#ffffff"
+    clusterBkg: "#f5f5f5"
+    clusterBorder: "#bdbdbd"
+    secondaryColor: "#e8f5e9"
+    tertiaryColor: "#f5f5f5"
+---
+flowchart TD
+    classDef input fill:#e3f2fd,stroke:#1565c0,stroke-width:2px;
+    classDef process fill:#f3e5f5,stroke:#7b1fa2,stroke-width:2px;
+    classDef artifact fill:#fff3e0,stroke:#ef6c00,stroke-width:2px;
+    classDef output fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px;
+
+    BAM[Input BAM]:::input
+    REF[(Reference FASTA)]:::input
+    CALL[Mutect]:::process
+    CANDIDATE_VCF[Assembly VCF]:::artifact
+    ASSEMBLY_BAM[Assembly BAM]:::artifact
+    BLOCKLIST[(Blocklist BED)]:::input
+    FILTER[filter_variants germline-mitochondria]:::process
+    RESULT[Filtered VCF]:::output
+
+    BAM --> CALL
+    REF --> CALL
+    CALL --> CANDIDATE_VCF
+    CALL --> ASSEMBLY_BAM
+    CANDIDATE_VCF --> FILTER
+    ASSEMBLY_BAM --> FILTER
+    REF --> FILTER
+    BLOCKLIST -. optional .-> FILTER
+    FILTER --> RESULT

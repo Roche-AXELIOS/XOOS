@@ -1,0 +1,43 @@
+# AWS Batch environment config template.
+# Copy this file to a user-owned <name>.yaml, replace every <PLACEHOLDER>
+# value, and select it via `--env /path/to/<name>.yaml`.
+# Also copy nextflow_config/env/aws_batch.config.template to
+# <name>.config, fill in its placeholders, and update the config_files
+# reference below to point at it.
+
+# Execution backend. Leave as-is for AWS Batch.
+executor: aws_batch
+
+# Nextflow `-profile` values. The first should match the profile block name
+# you define in the .config file (the <PROFILE_NAME> placeholder there).
+profiles:
+- <PROFILE_NAME>
+
+# Key-value pairs forwarded to Nextflow as `--key value`. Optional; remove
+# or extend as needed for your pipeline.
+pipeline_params:
+  enable_low_gpu_memory_mode: true
+
+# The rendered path must point to your filled-in .config, not the raw template.
+# CONFIG_PATH is absolute or relative to the launcher invocation directory.
+config_files:
+- '<CONFIG_PATH>'
+
+aws_batch:
+  # AWS region the Batch compute environment and S3 bucket live in.
+  region: <AWS_REGION>
+  # S3 bucket for pipeline work/output (no s3:// prefix).
+  s3_bucket: <S3_BUCKET>
+  # Batch job queue the driver (Nextflow head) job is submitted to.
+  driver_queue: <DRIVER_QUEUE>
+  # Container image used for the driver job.
+  driver_image: nextflow/nextflow:26.04.0
+  # vCPUs / memory (MiB) allocated to the driver job. Tune for large runs.
+  driver_vcpus: 2
+  driver_memory_mib: 3072
+  # Path to the AWS CLI inside the driver image (mounted by Batch).
+  cli_path: <AWS_CLI_PATH>
+  # IAM role ARN the driver job assumes (needs S3 + Batch permissions).
+  job_role_arn: <AWS_IAM_ROLE_ARN>
+  # AWS account ID that owns the S3 bucket (guards against cross-account writes).
+  expected_bucket_owner: '<AWS_ACCOUNT_ID>'

@@ -4,9 +4,9 @@ The `train` subcommand builds a LightGBM classifier from labeled multi-sample da
 The pipeline runs end to end from a single command; there is no separate feature-extraction or fitting step to invoke.
 SNVs and indels are trained as separate models.
 
-![Train workflow](assets/train-workflow.svg)
-
 ## How it works
+
+![Train workflow](assets/train-workflow.svg)
 
 1. Parse each sample's VCF (tumor `DP`/`AF`, `INFO/POPAF`, `FILTER` label) and SEG file (copy number, purity, ploidy). Records below `--min-tumor-depth` and records without a recognized `FILTER` label are dropped.
 2. Turn each surviving variant into a 31-feature vector; 23 features are used to train the model, and the
@@ -19,6 +19,24 @@ SNVs and indels are trained as separate models.
 For the fixed hyperparameters and POPAF-blind training, see
 [Training internals](appendix.md#training-internals) and
 [POPAF-blind training](appendix.md#popaf-blind-training) in the Appendix.
+
+## Known limitations
+
+- Training requires a JSON cohort containing one or more VCF and SEG pairs produced by Copy Number Caller (CNC), one pair per sample.
+  The VCF and SEG inputs must use the same reference build and compatible sample and copy-number context.
+- The VCF `FILTER` column provides the training truth.
+  `PASS` is treated as somatic, while `germline` alone or with `normal_artifact` and/or `high_af` is treated as germline.
+  Other filter combinations are skipped.
+- Training removes records below `--min-tumor-depth` and trains separate SNV and indel models.
+  Each model needs enough usable, correctly labeled examples after filtering, and the module does not specify a numeric minimum cohort or variant count.
+- Training data must represent the intended assay, coverage, purity, and sample type.
+  WGS FFPE is the tested scope; WES and target-enrichment training is technically supported but does not establish suitability without independent evaluation.
+- A custom model must use compatible feature-generation conventions and the same reference and build assumptions as prediction.
+  A model trained on one assay or feature layout is not guaranteed to transfer to another.
+- The random seed makes the shuffle and train/validation split reproducible, but it does not compensate for biased, mislabeled, or nonrepresentative training data.
+- Empty or severely filtered feature sets can cause training to fail after row filtering, and a successful training run is not an analytical-performance claim.
+- `--popaf-blind` prevents the model from splitting on `popaf` during training.
+  It does not enable prediction-time population-frequency overrides; those overrides are separate and disabled by default.
 
 ## Example command
 
@@ -40,17 +58,33 @@ germline_filtering train \
   --seed 123
 ```
 
-## Input
+**Important notes:**
+
+- Training uses a multi-sample cohort and builds separate SNV and indel models. Ensure that both classes have sufficient labeled, usable variants for each model after filtering; there is no documented numeric minimum cohort or variant count.
+- The VCF `FILTER` values provide the training truth: `germline` or `germline;normal_artifact` means germline, and `PASS` means somatic. Use consistent, high-confidence labels from a matched-normal comparison, a germline database, or a curated truth set; mislabeled records become incorrect training examples.
+- Records below `--min-tumor-depth` (default `20`) and records without a recognized truth label are dropped. Confirm that the cohort's coverage and VCF/SEG annotations leave enough records for training.
+- Train separately for each library or capture method because WGS, WES, and targeted panels have different depth and allele-fraction distributions. Custom training on WES or target-enrichment data is supported, but the module has only been tested on WGS FFPE samples; independent evaluation is needed for other sample types.
+
+**Additional options:**
+
+- `--min-tumor-depth`: Adjust the read-depth threshold used to filter training variants.
+- `--seed`: Set a reproducible shuffle and train/validation split.
+- `--no-qc-metrics`: Skip per-sample QC metrics.
+- `train --help-advanced`: Review model-path overrides and advanced training controls.
+
+For the complete list of parameters, see the [train CLI reference](cli-reference-train.md).
+
+### `germline_filtering train` inputs
 
 The `train` subcommand reads a JSON configuration file listing the samples and their VCF/SEG inputs.
 
-| Input | Required | Notes |
-|:------|:---------|:------|
-| JSON configuration file | Yes | Lists the samples and their VCF/SEG inputs, passed with `--training-config`. See [JSON configuration file](file-formats.md#json-configuration-file). |
-| VCF files | Yes | One per sample, referenced from the JSON config. Each `FILTER` column must encode the germline/somatic truth (`germline`/`germline;normal_artifact` = germline, `PASS` = somatic). See [VCF file](file-formats.md#vcf-file) and [How to create these VCF files](file-formats.md#how-to-create-these-vcf-files). |
-| SEG files | Yes | One per sample, referenced from the JSON config. See [SEG file](file-formats.md#seg-file). |
+| Input | Description | CLI option | Required |
+|:------|:------------|:-----------|:---------|
+| JSON configuration file | Lists the samples and their VCF/SEG inputs. See [JSON configuration file](file-formats.md#json-configuration-file). | `--training-config` | Yes. |
+| VCF files | One per sample, referenced from the JSON config. Each `FILTER` column must encode the germline/somatic truth. See [VCF file](file-formats.md#vcf-file) and [How to create these VCF files](file-formats.md#how-to-create-these-vcf-files). | `--training-config` | Yes; supplied through the configuration file. |
+| SEG files | One per sample, referenced from the JSON config. See [SEG file](file-formats.md#seg-file). | `--training-config` | Yes; supplied through the configuration file. |
 
-## Output
+### `germline_filtering train` outputs
 
 | Output | Description |
 |:-------|:------------|
@@ -60,43 +94,7 @@ The `train` subcommand reads a JSON configuration file listing the samples and t
 
 ## Tips for analysis
 
-- **Set `--seed`** for reproducible shuffling and splits.
-- **Train per capture method.** WGS, WES, and targeted panels have different depth and AF distributions; a model trained on one is not guaranteed to transfer to another.
-  Custom training on WES or target-enrichment data is technically supported, but the module has only been tested on WGS FFPE samples.
-  Training on other sample types does not establish suitability for their use; independent evaluation is required.
 - **Inspect feature importance** in the console output to confirm the copy-number and population features are
   contributing as expected.
 - **Review per-sample counts** in the [QC metrics](metrics.md) to identify samples that lose many variants during
   depth, label, sex-chromosome, or missing-feature filtering.
-
-## CLI options
-
-Required parameters are shown in **bold**.
-This command also accepts the common `-h, --help`, `--help-advanced`, `-v, --version`, and `-l, --log-level` options.
-
-### Input options
-
-| Parameter | Description | Value(s) |
-|:---|:---|:---|
-| **--training-config** | Input JSON file listing the samples and their VCF/SEG inputs. The former `--input` name remains an alias. | Path to a *.json* file. |
-| --min-tumor-depth | Minimum tumor read-depth threshold; variants below it are dropped before featurization. The former `--min-depth` name remains an alias. | Integer [default: `20`]. |
-
-### Output options
-
-| Parameter | Description | Value(s) |
-|:---|:---|:---|
-| **--output-prefix** | Prefix used to derive default output filenames. Rejected if the final path component contains no alphanumeric character (e.g. empty, `.`, `..`, or whitespace-only). | Prefix string. |
-| --qc-metrics / --no-qc-metrics | Write per-sample QC metrics to *\<output-prefix-parent>/metric/\<sample>.tsv*. | Flag (no value) [default: `--qc-metrics`]. |
-
-### Training options
-
-| Parameter | Description | Value(s) |
-|:---|:---|:---|
-| --seed | Random seed for reproducible shuffling and the train/validation split. | Integer [default: `0`]. |
-
-Advanced model-development options, including model output overrides, boosting controls, class balancing,
-training-set POPAF filtering, POPAF-blind reproduction, and feature-matrix export, are listed by:
-
-```bash
-germline_filtering train --help-advanced
-```

@@ -1,0 +1,23 @@
+# Standalone server environment config template (local executor).
+# Local execution environment template.
+# Copy this file to a user-owned <name>.yaml, replace every <PLACEHOLDER>
+# value, and select it via `--env /path/to/<name>.yaml`.
+# Also copy nextflow_config/env/standalone_server.config.template to
+# <name>.config, fill in its placeholders, and update the config_files
+# reference below to point at it.
+
+# Execution backend. "local" runs Nextflow directly on the current machine.
+executor: local
+
+# Nextflow `-profile` values. The first should match the profile block name
+# you define in the .config file (the <PROFILE_NAME> placeholder there).
+# Add container-runtime and accelerator profiles as required by the host.
+profiles:
+- <PROFILE_NAME>
+- <CONTAINER_PROFILE>
+- <ACCELERATOR_PROFILE>
+
+# The rendered path must point to your filled-in .config, not the raw template.
+# CONFIG_PATH is absolute or relative to the launcher invocation directory.
+config_files:
+- '<CONFIG_PATH>'

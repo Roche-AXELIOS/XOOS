@@ -48,15 +48,7 @@
       "adapters": {
         "sid": {
           "sequence": "sids/hpsid.fa",
-          "max_edit_distance": 2,
-          "wiggle+": {
-            "left": 3,
-            "right": 3
-          },
-          "wiggle-": {
-            "left": 3,
-            "right": 3
-          }
+          "max_edit_distance": 2
         }
       }
     },
@@ -70,39 +62,15 @@
       "adapters": {
         "sid": {
           "sequence": "sids/hpsid.fa",
-          "max_edit_distance": 2,
-          "wiggle+": {
-            "left": 3,
-            "right": 3
-          },
-          "wiggle-": {
-            "left": 3,
-            "right": 3
-          }
+          "max_edit_distance": 2
         },
         "umi1": {
           "sequence": "I2X_HPSID_v0.01/umi-5p.fa",
-          "max_edit_distance": 1,
-          "wiggle+": {
-            "left": 2,
-            "right": 2
-          },
-          "wiggle-": {
-            "left": 2,
-            "right": 2
-          }
+          "max_edit_distance": 1
         },
         "umi2": {
           "sequence": "I2X_HPSID_v0.01/umi-5p.fa",
-          "max_edit_distance": 1,
-          "wiggle+": {
-            "left": 2,
-            "right": 2
-          },
-          "wiggle-": {
-            "left": 2,
-            "right": 2
-          }
+          "max_edit_distance": 1
         }
       }
     },
@@ -128,15 +96,7 @@
       "adapters": {
         "sid": {
           "sequence": "I2X_HPU_v0.11/sid-5p.fa",
-          "max_edit_distance": 2,
-          "wiggle+": {
-            "left": 3,
-            "right": 3
-          },
-          "wiggle-": {
-            "left": 3,
-            "right": 3
-          }
+          "max_edit_distance": 2
         }
       }
     },
@@ -151,39 +111,15 @@
       "adapters": {
         "sid": {
           "sequence": "I2X_HPU_v0.11/sid-5p.fa",
-          "max_edit_distance": 2,
-          "wiggle+": {
-            "left": 3,
-            "right": 3
-          },
-          "wiggle-": {
-            "left": 3,
-            "right": 3
-          }
+          "max_edit_distance": 2
         },
         "umi1": {
           "sequence": "I2X_HPSID_v0.01/umi-5p.fa",
-          "max_edit_distance": 1,
-          "wiggle+": {
-            "left": 2,
-            "right": 2
-          },
-          "wiggle-": {
-            "left": 2,
-            "right": 2
-          }
+          "max_edit_distance": 1
         },
         "umi2": {
           "sequence": "I2X_HPSID_v0.01/umi-5p.fa",
-          "max_edit_distance": 1,
-          "wiggle+": {
-            "left": 2,
-            "right": 2
-          },
-          "wiggle-": {
-            "left": 2,
-            "right": 2
-          }
+          "max_edit_distance": 1
         }
       }
     },
@@ -257,15 +193,7 @@
       "adapters": {
         "sid": {
           "sequence": "sids/hpsid.fa",
-          "max_edit_distance": 2,
-          "wiggle+": {
-            "left": 37,
-            "right": 2
-          },
-          "wiggle-": {
-            "left": 2,
-            "right": 37
-          }
+          "max_edit_distance": 2
         }
       }
     },
@@ -277,18 +205,10 @@
       "dsl": "CAACAATCAAGCAGAAGACGGCATACGAGAT[sid:sid1+]GTGACTGGAGTTCAGACGTGTGCTCTTCCGATCT[ins]AGATCGGAAGAGCGTCGTGTAGGGAAAGAGTGT[sid:sid2-]GTGTAGATCTCGGTGGTCGCCGTATCATT",
       "adapters": {
         "sid1": {
-          "max_edit_distance": 1,
-          "wiggle+": {
-            "left": 2,
-            "right": 37
-          }
+          "max_edit_distance": 1
         },
         "sid2": {
-          "max_edit_distance": 1,
-          "wiggle-": {
-            "left": 37,
-            "right": 2
-          }
+          "max_edit_distance": 1
         }
       }
     },
@@ -301,11 +221,7 @@
       "adapters": {
         "sid": {
           "sequence": "sids/hpsid.fa",
-          "max_edit_distance": 2,
-          "wiggle-": {
-            "left": 2,
-            "right": 37
-          }
+          "max_edit_distance": 2
         }
       }
     }

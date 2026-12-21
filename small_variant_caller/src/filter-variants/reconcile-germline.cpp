@@ -183,6 +183,40 @@ void UpdateScoreRelatedFields(const io::VcfRecordPtr& record,
   // is more conservative and has a lower chance of overestimating the variant quality.
   UpdateScoreRelatedFields(record, score1.probability < score2.probability ? score1 : score2);
 }
+
+bool IsEligibleAfRescue(const PredictionScore& score, const std::optional<f32>& min_qual_af_rescue) {
+  using enum Genotype;
+  if (!min_qual_af_rescue.has_value() || score.genotype != kGT00 || score.variant_quality < *min_qual_af_rescue) {
+    return false;
+  }
+  return score.afq_gt == kGT01 || score.afq_gt == kGT11;
+}
+
+/**
+ * @brief Reconcile an ML GT=1/2 record that has no multi-allelic partner.
+ * @param vid Variant identifier for the record being reconciled.
+ * @param record Record to update.
+ * @param score ML and AF-based genotype predictions for the record.
+ * @param gt12_01_max_ref_pos Output position used to validate downstream wildcard alleles.
+ * @param min_qual_af_rescue Minimum model variant quality required for AF-based rescue.
+ */
+void ReconcileSingleRecordWithoutPartner(const VariantId& vid,
+                                         const io::VcfRecordPtr& record,
+                                         const PredictionScore& score,
+                                         std::optional<s64>& gt12_01_max_ref_pos,
+                                         const std::optional<f32>& min_qual_af_rescue) {
+  using enum Genotype;
+  const bool qual_eligible = min_qual_af_rescue.has_value() && score.variant_quality >= *min_qual_af_rescue;
+  if (!qual_eligible || score.afq_gt == kGT00 || score.afq_gt == kGT12) {
+    UpdateGenotypeRelatedFields(record, kGT00);
+    record->AddFilter(kFilteringMultiallelePartnerId);
+    return;
+  }
+  UpdateGenotypeRelatedFields(record, score.afq_gt);
+  if (score.afq_gt == kGT01) {
+    gt12_01_max_ref_pos = vid.GetMaxRefAllelePos();
+  }
+}
 }  // namespace
 
 void ReconcileGermlineDiploidSingleRecord(const vec<VariantId>& vids,
@@ -192,10 +226,12 @@ void ReconcileGermlineDiploidSingleRecord(const vec<VariantId>& vids,
                                           vec<io::VcfRecordPtr>& out_records,
                                           std::optional<s64>& gt12_01_max_ref_pos,
                                           const vec<io::InfoFieldMetadata>& info_metadata,
-                                          const vec<io::FormatFieldMetadata>& fmt_metadata) {
+                                          const vec<io::FormatFieldMetadata>& fmt_metadata,
+                                          const std::optional<f32>& min_qual_af_rescue) {
   using enum Genotype;
   const auto& record = in_records.at(0);
-  const auto& genotype = ml_genotypes.at(0).genotype;
+  const auto& score = ml_genotypes.at(0);
+  const auto& genotype = score.genotype;
   if ((genotype == kGT12 || genotype == kGT11) && !alt_wildcard_records.empty()) {
     // CASE 1(a): GT=1/2 or GT=1/1 and a "wildcard" variant.
     // Wildcard indicates an upstream deletion overlapping this position.
@@ -206,29 +242,20 @@ void ReconcileGermlineDiploidSingleRecord(const vec<VariantId>& vids,
     gt12_01_max_ref_pos = vids.at(0).GetMaxRefAllelePos();
   } else if (genotype == kGT12) {
     // CASE 1(b): GT=1/2 without partner allele.
-    // Use afq_gt (AF-based genotype from BAM features) to rescue or fail.
-    const auto afq_gt = ml_genotypes.at(0).afq_gt;
-    if (afq_gt == kGT00 || afq_gt == kGT12) {
-      UpdateGenotypeRelatedFields(record, kGT00);
-      record->AddFilter(kFilteringMultiallelePartnerId);
-    } else {
-      UpdateGenotypeRelatedFields(record, afq_gt);
-      if (afq_gt == kGT01) {
-        gt12_01_max_ref_pos = vids.at(0).GetMaxRefAllelePos();
-      }
-    }
+    // Use afq_gt (AF-based genotype from BAM features) to rescue only when the QUAL gate is met.
+    ReconcileSingleRecordWithoutPartner(
+        vids.at(0), record, ml_genotypes.at(0), gt12_01_max_ref_pos, min_qual_af_rescue);
   } else {
     // CASE 1(c): either GT=0/0, GT=0/1, or GT=1/1.
-    UpdateGenotypeRelatedFields(record, genotype);
-    if (genotype == kGT00) {
+    const auto rescued_genotype = IsEligibleAfRescue(score, min_qual_af_rescue) ? score.afq_gt : genotype;
+    UpdateGenotypeRelatedFields(record, rescued_genotype);
+    if (rescued_genotype == kGT00) {
       record->AddFilter(kFilteringFalsePositiveId);
-    } else {
-      if (genotype == kGT01) {
-        gt12_01_max_ref_pos = vids.at(0).GetMaxRefAllelePos();
-      }
+    } else if (rescued_genotype == kGT01) {
+      gt12_01_max_ref_pos = vids.at(0).GetMaxRefAllelePos();
     }
   }
-  UpdateScoreRelatedFields(record, ml_genotypes.at(0));
+  UpdateScoreRelatedFields(record, score);
   out_records.emplace_back(record);
 }
 
@@ -325,7 +352,8 @@ bool ReconcileGermlineDiploidAfqGtRescue(const vec<VariantId>& vids,
                                          vec<io::VcfRecordPtr>& out_records,
                                          std::optional<s64>& gt12_01_max_ref_pos,
                                          const vec<io::InfoFieldMetadata>& info_metadata,
-                                         const vec<io::FormatFieldMetadata>& fmt_metadata) {
+                                         const vec<io::FormatFieldMetadata>& fmt_metadata,
+                                         const std::optional<f32>& min_qual_af_rescue) {
   using enum Genotype;
   constexpr size_t kDiploidVariantCount = 2;
 
@@ -334,6 +362,9 @@ bool ReconcileGermlineDiploidAfqGtRescue(const vec<VariantId>& vids,
   vec<size_t> afq_gt12_indexes;
   for (size_t i = 0; i < vids.size(); ++i) {
     const auto afq_gt = ml_genotypes.at(i).afq_gt;
+    if (!min_qual_af_rescue.has_value() || ml_genotypes.at(i).variant_quality < *min_qual_af_rescue) {
+      continue;
+    }
     if (afq_gt == kGT01 || afq_gt == kGT11) {
       afq_gt01_11_indexes.emplace_back(i);
     } else if (afq_gt == kGT12) {
@@ -391,7 +422,8 @@ std::optional<s64> ReconcileGermlineDiploidRecords(const vec<VariantId>& vids,
                                                    const vec<PredictionScore>& ml_genotypes,
                                                    vec<io::VcfRecordPtr>& out_records,
                                                    const VcfFieldMetadata& field_metadata,
-                                                   PerAlleleFieldSnapshot& span_deletion_fields) {
+                                                   PerAlleleFieldSnapshot& span_deletion_fields,
+                                                   const std::optional<f32>& min_qual_af_rescue) {
   const vec<io::InfoFieldMetadata>& info_metadata = field_metadata.info;
   const vec<io::FormatFieldMetadata>& fmt_metadata = field_metadata.format;
   // Note that `out_records` is a vector for output VCF records for the region being processed in parallel.
@@ -441,7 +473,8 @@ std::optional<s64> ReconcileGermlineDiploidRecords(const vec<VariantId>& vids,
                                          out_records,
                                          gt12_01_max_ref_pos,
                                          info_metadata,
-                                         fmt_metadata);
+                                         fmt_metadata,
+                                         min_qual_af_rescue);
   } else {
     // multiple variants at this position
     const auto num_gt12 = gt12_indexes.size();
@@ -479,8 +512,14 @@ std::optional<s64> ReconcileGermlineDiploidRecords(const vec<VariantId>& vids,
     } else {
       // CASE 5: GT=0/0 or conflicting genotypes.
       // Attempt rescue using afq_gt before failing all variants.
-      const bool rescued = ReconcileGermlineDiploidAfqGtRescue(
-          vids, in_records, ml_genotypes, out_records, gt12_01_max_ref_pos, info_metadata, fmt_metadata);
+      const bool rescued = ReconcileGermlineDiploidAfqGtRescue(vids,
+                                                               in_records,
+                                                               ml_genotypes,
+                                                               out_records,
+                                                               gt12_01_max_ref_pos,
+                                                               info_metadata,
+                                                               fmt_metadata,
+                                                               min_qual_af_rescue);
       if (!rescued) {
         // No rescue possible — fail all variants.
         FailAndAddGermlineDiploidRecords(in_records, out_records, {}, ml_genotypes);

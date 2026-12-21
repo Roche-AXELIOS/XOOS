@@ -105,9 +105,11 @@ class SeqMatcher {
    * @brief Greedy scan for the next barcode match(es) from a scan position.
    *
    * Slides a barcode-length window across the remaining sequence (from `pos` to the end for k5p,
-   * from `pos` backward for k3p) and populates `results` with the first match(es) found. Unlike
-   * FindBarcode, this does NOT use the precomputed excision loci or wiggle parameters — it scans
-   * the entire remaining sequence. The prefilter LUT is still used for efficiency.
+   * from `pos` backward for k3p) and populates `results` with every matching candidate length at
+   * the first matching scan position. Unlike FindBarcode, this does NOT use the precomputed
+   * excision loci or wiggle parameters — it scans the entire remaining sequence. The prefilter
+   * LUT is still used for efficiency. Candidate ranking is deferred to the adapter scorer, which
+   * can evaluate the SID together with its fixed flanks.
    *
    * For k5p the return position is EPos (right edge); for k3p it is SPos (left edge).
    * All matches sharing the same return position are returned (rather than collapsing to "ambiguous").
@@ -116,7 +118,8 @@ class SeqMatcher {
    * @param pos          Start scan position.
    * @param two_bit      2-bit encoded read sequence.
    * @param seq_length   Length of the read in bases.
-   * @param[out] results Cleared and filled with all matches at the first return position (empty if no match).
+   * @param[out] results Cleared and filled with all candidate lengths at the first matching scan
+   *   position (empty if no match).
    */
   void FindNextBarcode(
       ReadEnd read_end, s32 pos, const u8* two_bit, size_t seq_length, std::vector<MatchInfo>& results) const;
@@ -138,6 +141,21 @@ class SeqMatcher {
   }
 
  private:
+  /**
+   * @brief Appends every matching candidate length at one absolute start position.
+   *
+   * The caller controls the scan order and clears @p results before the search. This helper only
+   * evaluates lengths that remain within @p max_end, appending all LUT matches rather than ranking
+   * or collapsing them.
+   *
+   * @param start Absolute candidate start position.
+   * @param max_end Exclusive upper boundary for candidate ends.
+   * @param two_bit 2-bit encoded read sequence.
+   * @param[out] results Matches found at @p start are appended here.
+   * @return True when at least one candidate matched at @p start.
+   */
+  bool FindMatchesAtPosition(s32 start, s32 max_end, const u8* two_bit, std::vector<MatchInfo>& results) const;
+
   /**< The length of the ground truth sequence. */
   u32 _seq_len;
   /**< Maximum edit distance for matching. */

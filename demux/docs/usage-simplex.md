@@ -19,7 +19,9 @@ per-sample subdirectories.
 `I2X-S-DX` uses distinct 5′ and 3′ SIDs and requires a sample sheet that maps
 each valid SID pair to a sample.
 Demux scores each end independently, then accepts a full read only when a
-sample-sheet-defined pair passes the joint score threshold.
+sample-sheet-defined each end passes a score threshold. In rare cases when more
+than one score passing SID configurations are found on the same end, we use the
+joint score of the concordant SID pairs to help prevent a discordant SID pair.
 For a read assigned by exactly one SID, Demux trims the verified fixed stem on
 the unresolved side where it is present.
 A terminal fragment of that stem is also trimmed when at least 16 insert-facing
@@ -184,4 +186,4 @@ pipeline (YS, YSU, I2X-S-DX, SIMPLEX-10X).
 | --discordant-sid-mode | Determines how to handle reads where 5′ and 3′ SIDs disagree. `discard-tied`: discard only when both sides are equally likely. `discard-all`: discard all discordant reads. `keep`: keep all discordant reads, assign to winning side. | `discard-tied`, `discard-all`, or `keep` [default `discard-all`] |
 | --dual-sid-mode | Controls single-ended assignment for dual-SID simplex designs (I2X-S-DX). `none`: allow a 5′-only or 3′-only assignment only when that side's SID sequence is unique in the sample sheet. `need-5p`: disable 3′-only assignment. `need-3p`: disable 5′-only assignment. `need-both`: disable single-ended assignment. | `none`, `need-5p`, `need-3p`, or `need-both` [default `none`] |
 | --override-simplex-quality | Override base-call quality scores for simplex adapter reads (YS, YSU, I2X-S-DX, SIMPLEX-10X) with a fixed simplex value. By default, the original base-call quality scores are preserved. | No value (flag) |
-| --min-score | Minimum log-odds score for a valid adapter match (experimental, subset of adapters only). | An integer >= 0 [default `30`] |
+| --min-score | Minimum log-odds score for a valid adapter match (experimental, subset of adapters only). | An integer >= 0 [default `29`] |

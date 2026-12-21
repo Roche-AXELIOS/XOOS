@@ -230,6 +230,8 @@ u64 SimplexMetrics::GetSidSidConcordantReadCount(const u32 id) const {
 
 void SimplexMetrics::Add(const SimplexMetrics& other) {
   preassign_passing_read_count += other.preassign_passing_read_count;
+  sid_pair_override_5p_count += other.sid_pair_override_5p_count;
+  sid_pair_override_3p_count += other.sid_pair_override_3p_count;
   passing_read_count += other.passing_read_count;
   _total_input_read_count += other._total_input_read_count;
   too_short_read_count += other.too_short_read_count;
@@ -677,6 +679,16 @@ void SimplexMetrics::WriteRunMetrics(const SidPool& sid_pool, const DemuxAndTrim
                             TotalBothSidDetectedReadCount(sid_pool),
                             FormatPercentage(TotalBothSidDetectedReadCount(sid_pool), TotalInputReadCount()),
                             kTotalReads);
+
+  writer << std::make_tuple(k5pSidPairOverride,
+                            sid_pair_override_5p_count,
+                            FormatPercentage(sid_pair_override_5p_count, TotalBothSidDetectedReadCount(sid_pool)),
+                            kBothSidDetectedReads);
+
+  writer << std::make_tuple(k3pSidPairOverride,
+                            sid_pair_override_3p_count,
+                            FormatPercentage(sid_pair_override_3p_count, TotalBothSidDetectedReadCount(sid_pool)),
+                            kBothSidDetectedReads);
 
   writer << std::make_tuple(
       kSidConcordantReads,

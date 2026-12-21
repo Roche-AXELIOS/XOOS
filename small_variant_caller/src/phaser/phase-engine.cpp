@@ -933,36 +933,113 @@ void TallyPhasingCounts(const StrUnorderedMap<ReadAlleleInfo>& read_alleles, Pha
   }
 }
 
-}  // namespace
-
-PhasingResult PhaseVariantPair(const io::AlignmentReader& bam_handle,
-                               const std::string& tumor_rg,
-                               const Variant& var_a,
-                               const Variant& var_b,
-                               const PhasingThresholds& thresholds) {
-  PhasingResult result;
-
-  if (bam_handle.bam_file == nullptr || bam_handle.hdr == nullptr || bam_handle.idx == nullptr) {
-    Logging::Warn("BAM handle not open");
-    return result;
+struct AlleleCallContext {
+  AlleleCallContext(const std::string& tumor_rg_arg,
+                    const Variant& var_a_arg,
+                    const Variant& var_b_arg,
+                    const bool use_overlap_mode_arg,
+                    const s32 min_base_quality_arg)
+      : tumor_rg(tumor_rg_arg),
+        tumor_rg_prefix(tumor_rg_arg + "-"),
+        var_a(var_a_arg),
+        var_b(var_b_arg),
+        use_overlap_mode(use_overlap_mode_arg),
+        region_start(std::min(var_a_arg.pos, var_b_arg.pos)),
+        region_end(std::max(var_a_arg.EndPos(), var_b_arg.EndPos())),
+        min_base_quality(min_base_quality_arg) {
   }
 
-  // Pre-compute the RG prefix for matching (avoid repeated string concat in hot loop)
-  const std::string tumor_rg_prefix = tumor_rg + "-";
+  std::string tumor_rg;
+  std::string tumor_rg_prefix;
+  Variant var_a;
+  Variant var_b;
+  bool use_overlap_mode;
+  s64 region_start;
+  s64 region_end;
+  s32 min_base_quality;
+};
 
-  // Region spanning both variants
-  const s64 region_start = std::min(var_a.pos, var_b.pos);
-  const s64 region_end = std::max(var_a.EndPos(), var_b.EndPos());
-  const s32 tid = sam_hdr_name2tid(bam_handle.hdr.get(), var_a.chrom.c_str());
+io::HtsItrPtr OpenBamRegionIterator(const io::AlignmentReader& bam_handle, const AlleleCallContext& context) {
+  if (bam_handle.bam_file == nullptr || bam_handle.hdr == nullptr || bam_handle.idx == nullptr) {
+    Logging::Warn("BAM handle not open");
+    return nullptr;
+  }
+
+  const s32 tid = sam_hdr_name2tid(bam_handle.hdr.get(), context.var_a.chrom.c_str());
   if (tid < 0) {
-    Logging::Warn("Contig {} not found in BAM", var_a.chrom);
-    return result;
+    Logging::Warn("Contig {} not found in BAM", context.var_a.chrom);
+    return nullptr;
   }
 
   // unique_ptr with custom deleter adopts the htslib C-API pointer; make_unique cannot be used.
-  const io::HtsItrPtr iter{// NOSONAR(cpp:M23_286)
-                           sam_itr_queryi(bam_handle.idx.get(), tid, region_start, region_end)};
+  io::HtsItrPtr iter{// NOSONAR(cpp:M23_286)
+                     sam_itr_queryi(bam_handle.idx.get(), tid, context.region_start, context.region_end)};
+  return iter;
+}
+
+void MergeBamRecord(const size_t bam_index,
+                    bam1_t* const aln,
+                    const AlleleCallContext& context,
+                    StrUnorderedMap<ReadAlleleInfo>& read_alleles) {
+  if (ShouldSkipRecord(aln, context.tumor_rg, context.tumor_rg_prefix)) {
+    return;
+  }
+
+  const RecordAlleleCall call =
+      CallRecordAlleles(aln, context.var_a, context.var_b, context.use_overlap_mode, context.min_base_quality);
+  if (!call.covers_a && !call.covers_b) {
+    return;
+  }
+
+  // Read names are only unique within one alignment file.
+  const std::string read_key = fmt::format("{}:{}", bam_index, bam_get_qname(aln));
+  MergeRecordCall(read_alleles[read_key], call);
+}
+
+void CollectAlleleCallsForBam(const io::AlignmentReader& bam_handle,
+                              const size_t bam_index,
+                              const AlleleCallContext& context,
+                              StrUnorderedMap<ReadAlleleInfo>& read_alleles) {
+  const io::HtsItrPtr iter = OpenBamRegionIterator(bam_handle, context);
   if (iter == nullptr) {
+    return;
+  }
+
+  const io::Bam1Ptr aln_ptr = io::BamInit1();
+  bam1_t* const aln = aln_ptr.get();
+  while (sam_itr_next(bam_handle.bam_file.get(), iter.get(), aln) >= 0) {
+    MergeBamRecord(bam_index, aln, context, read_alleles);
+  }
+}
+
+void ApplyPhasingCriteria(PhasingResult& result, const PhasingThresholds& thresholds) {
+  const s32 informative = result.cis_count + result.trans_count;
+  if (result.total_spanning < thresholds.min_shared_reads || informative <= 0) {
+    return;
+  }
+
+  if (result.cis_count >= thresholds.min_cis_reads && result.CisFraction() >= thresholds.min_cis_fraction) {
+    result.is_phased = true;
+    result.is_cis = true;
+  } else if (result.trans_count >= thresholds.min_cis_reads && result.TransFraction() >= thresholds.min_cis_fraction) {
+    result.is_phased = true;
+    result.is_cis = false;
+  }
+}
+
+}  // namespace
+
+namespace {
+
+PhasingResult PhaseVariantPairImpl(const vec<const io::AlignmentReader*>& bam_handles,
+                                   const std::string& tumor_rg,
+                                   const Variant& var_a,
+                                   const Variant& var_b,
+                                   const PhasingThresholds& thresholds) {
+  PhasingResult result;
+
+  if (bam_handles.empty()) {
+    Logging::Warn("No BAM handles supplied");
     return result;
   }
 
@@ -975,40 +1052,41 @@ PhasingResult PhaseVariantPair(const io::AlignmentReader& bam_handle,
   // Accumulate allele calls per read name to handle split reads.
   // Each BAM record contributes allele info for whichever variant(s) it covers.
   StrUnorderedMap<ReadAlleleInfo> read_alleles;
+  const AlleleCallContext context{tumor_rg, var_a, var_b, use_overlap_mode, thresholds.min_base_quality};
 
-  const io::Bam1Ptr aln_ptr = io::BamInit1();
-  bam1_t* const aln = aln_ptr.get();
-  while (sam_itr_next(bam_handle.bam_file.get(), iter.get(), aln) >= 0) {
-    if (ShouldSkipRecord(aln, tumor_rg, tumor_rg_prefix)) {
-      continue;
-    }
-
-    const RecordAlleleCall call = CallRecordAlleles(aln, var_a, var_b, use_overlap_mode, thresholds.min_base_quality);
-    if (!call.covers_a && !call.covers_b) {
-      continue;
-    }
-
-    const char* const qname = bam_get_qname(aln);
-    MergeRecordCall(read_alleles[qname], call);
+  for (size_t bam_index = 0; bam_index < bam_handles.size(); ++bam_index) {
+    CollectAlleleCallsForBam(*bam_handles[bam_index], bam_index, context, read_alleles);
   }
 
   // Count spanning reads from accumulated per-read allele calls
   TallyPhasingCounts(read_alleles, result);
 
-  // Apply phasing criteria — phase as cis or trans
-  const s32 informative = result.cis_count + result.trans_count;
-  if (result.total_spanning >= thresholds.min_shared_reads && informative > 0) {
-    if (result.cis_count >= thresholds.min_cis_reads && result.CisFraction() >= thresholds.min_cis_fraction) {
-      result.is_phased = true;
-      result.is_cis = true;
-    } else if (result.trans_count >= thresholds.min_cis_reads &&
-               result.TransFraction() >= thresholds.min_cis_fraction) {
-      result.is_phased = true;
-      result.is_cis = false;
-    }
-  }
+  ApplyPhasingCriteria(result, thresholds);
 
   return result;
+}
+
+}  // namespace
+
+PhasingResult PhaseVariantPair(const vec<io::AlignmentReader>& bam_handles,
+                               const std::string& tumor_rg,
+                               const Variant& var_a,
+                               const Variant& var_b,
+                               const PhasingThresholds& thresholds) {
+  vec<const io::AlignmentReader*> handles;
+  handles.reserve(bam_handles.size());
+  for (const auto& bam_handle : bam_handles) {
+    handles.push_back(&bam_handle);
+  }
+  return PhaseVariantPairImpl(handles, tumor_rg, var_a, var_b, thresholds);
+}
+
+PhasingResult PhaseVariantPair(const io::AlignmentReader& bam_handle,
+                               const std::string& tumor_rg,
+                               const Variant& var_a,
+                               const Variant& var_b,
+                               const PhasingThresholds& thresholds) {
+  return PhaseVariantPairImpl(vec<const io::AlignmentReader*>{&bam_handle}, tumor_rg, var_a, var_b, thresholds);
 }
 
 namespace {
@@ -1103,21 +1181,29 @@ void WarnIfTumorRgAbsent(const io::AlignmentReader& bam_handle, const std::strin
 
 // Phase the pair tasks in [range.start, range.end) using a thread-local BAM handle,
 // writing each result into its own slot in `results` (no locking needed).
-void PhasePairChunk(const fs::path& bam_path,
+void PhasePairChunk(const vec<fs::path>& bam_paths,
                     const std::string& tumor_rg,
                     const vec<Variant>& variants,
                     const Params& params,
                     const vec<PairTask>& tasks,
                     const ChunkRange range,
                     vec<PhasingResult>& results) {
-  const io::AlignmentReader bam_handle = io::OpenAlignmentReader(bam_path);
-  if (bam_handle.bam_file == nullptr || bam_handle.hdr == nullptr || bam_handle.idx == nullptr) {
-    Logging::Error("Thread failed to open BAM: {}", bam_path.string());
+  vec<io::AlignmentReader> bam_handles;
+  bam_handles.reserve(bam_paths.size());
+  for (const auto& bam_path : bam_paths) {
+    auto bam_handle = io::OpenAlignmentReader(bam_path);
+    if (bam_handle.bam_file == nullptr || bam_handle.hdr == nullptr || bam_handle.idx == nullptr) {
+      Logging::Error("Thread failed to open BAM: {}", bam_path.string());
+      continue;
+    }
+    bam_handles.push_back(std::move(bam_handle));
+  }
+  if (bam_handles.empty()) {
     return;
   }
   for (size_t i = range.start; i < range.end; ++i) {
     const auto& task = tasks[i];
-    results[i] = PhaseVariantPair(bam_handle,
+    results[i] = PhaseVariantPair(bam_handles,
                                   tumor_rg,
                                   variants[static_cast<size_t>(task.vi)],
                                   variants[static_cast<size_t>(task.vj)],
@@ -1132,73 +1218,61 @@ void PhasePairChunk(const fs::path& bam_path,
 
 }  // namespace
 
-vec<PhaseBlock> RunPhasing(const fs::path& bam_path,
+vec<PhaseBlock> RunPhasing(const vec<fs::path>& bam_paths,
                            const std::string& tumor_rg,
                            const vec<Variant>& variants,
                            const vec<PhaseGroup>& groups,
                            const Params& params) {
   vec<PhasingResult> all_results;
 
-  const io::AlignmentReader bam_handle = io::OpenAlignmentReader(bam_path);
-  if (bam_handle.bam_file == nullptr || bam_handle.hdr == nullptr || bam_handle.idx == nullptr) {
-    Logging::Error("Failed to open BAM: {}", bam_path.string());
+  vec<io::AlignmentReader> bam_handles;
+  bam_handles.reserve(bam_paths.size());
+  for (const auto& bam_path : bam_paths) {
+    auto bam_handle = io::OpenAlignmentReader(bam_path);
+    if (bam_handle.bam_file == nullptr || bam_handle.hdr == nullptr || bam_handle.idx == nullptr) {
+      Logging::Error("Failed to open BAM: {}", bam_path.string());
+      continue;
+    }
+    bam_handles.push_back(std::move(bam_handle));
+  }
+  if (bam_handles.empty()) {
     return {};
   }
-  WarnIfTumorRgAbsent(bam_handle, tumor_rg);
+  for (const auto& bam_handle : bam_handles) {
+    WarnIfTumorRgAbsent(bam_handle, tumor_rg);
+  }
 
-  s32 skipped_ins_snv = 0;
-  for (const auto& group : groups) {
-    // Phase all pairs within the group
-    for (size_t i = 0; i < group.variant_indices.size(); ++i) {
-      for (size_t j = i + 1; j < group.variant_indices.size(); ++j) {
-        const s32 vi = group.variant_indices[i];
-        const s32 vj = group.variant_indices[j];
-        const auto uvi = static_cast<size_t>(vi);
-        const auto uvj = static_cast<size_t>(vj);
+  const vec<PairTask> tasks = EnumeratePairTasks(variants, groups, params);
+  all_results.reserve(tasks.size());
+  for (const auto& task : tasks) {
+    const auto uvi = static_cast<size_t>(task.vi);
+    const auto uvj = static_cast<size_t>(task.vj);
+    auto result = PhaseVariantPair(bam_handles,
+                                   tumor_rg,
+                                   variants[uvi],
+                                   variants[uvj],
+                                   {.min_shared_reads = params.min_shared_reads,
+                                    .min_cis_reads = params.min_cis_reads,
+                                    .min_cis_fraction = params.min_cis_fraction,
+                                    .min_base_quality = params.min_base_quality});
+    result.variant_idx_a = task.vi;
+    result.variant_idx_b = task.vj;
 
-        // Skip pairs beyond max distance
-        if (std::abs(variants[uvi].pos - variants[uvj].pos) > params.max_phase_distance) {
-          continue;
-        }
-
-        // Skip indel+SNV pairs when requested (high FP rate near insertions)
-        if (params.skip_ins_snv && IsInsertionSnvPair(variants[uvi], variants[uvj])) {
-          ++skipped_ins_snv;
-          continue;
-        }
-
-        auto result = PhaseVariantPair(bam_handle,
-                                       tumor_rg,
-                                       variants[uvi],
-                                       variants[uvj],
-                                       {.min_shared_reads = params.min_shared_reads,
-                                        .min_cis_reads = params.min_cis_reads,
-                                        .min_cis_fraction = params.min_cis_fraction,
-                                        .min_base_quality = params.min_base_quality});
-        result.variant_idx_a = vi;
-        result.variant_idx_b = vj;
-
-        if (result.is_phased) {
-          Logging::Debug("Phased: {}:{} <-> {}:{} cis={} trans={} ref={}",
-                         variants[uvi].chrom,
-                         variants[uvi].pos + 1,
-                         variants[uvj].chrom,
-                         variants[uvj].pos + 1,
-                         result.cis_count,
-                         result.trans_count,
-                         result.ref_count);
-        }
-
-        all_results.push_back(result);
-      }
+    if (result.is_phased) {
+      Logging::Debug("Phased: {}:{} <-> {}:{} cis={} trans={} ref={}",
+                     variants[uvi].chrom,
+                     variants[uvi].pos + 1,
+                     variants[uvj].chrom,
+                     variants[uvj].pos + 1,
+                     result.cis_count,
+                     result.trans_count,
+                     result.ref_count);
     }
+    all_results.push_back(result);
   }
 
   auto blocks = BuildPhaseBlocks(all_results, variants);
 
-  if (skipped_ins_snv > 0) {
-    Logging::Info("Skipped {} insertion+SNV pairs (--skip-ins-snv)", skipped_ins_snv);
-  }
   Logging::Info("Found {} phase blocks from {} phased pairs",
                 blocks.size(),
                 std::ranges::count_if(all_results, [](const PhasingResult& r) { return r.is_phased; }));
@@ -1206,23 +1280,41 @@ vec<PhaseBlock> RunPhasing(const fs::path& bam_path,
   return blocks;
 }
 
-vec<PhaseBlock> RunPhasingParallel(const fs::path& bam_path,
+vec<PhaseBlock> RunPhasing(const fs::path& bam_path,
+                           const std::string& tumor_rg,
+                           const vec<Variant>& variants,
+                           const vec<PhaseGroup>& groups,
+                           const Params& params) {
+  return RunPhasing(vec<fs::path>{bam_path}, tumor_rg, variants, groups, params);
+}
+
+vec<PhaseBlock> RunPhasingParallel(const vec<fs::path>& bam_paths,
                                    const std::string& tumor_rg,
                                    const vec<Variant>& variants,
                                    const vec<PhaseGroup>& groups,
                                    const Params& params) {
   if (params.threads <= 1 || groups.size() <= 1) {
-    return RunPhasing(bam_path, tumor_rg, variants, groups, params);
+    return RunPhasing(bam_paths, tumor_rg, variants, groups, params);
   }
 
   // Validate the tumor read group once before spawning threads.
   {
-    const io::AlignmentReader bam_handle = io::OpenAlignmentReader(bam_path);
-    if (bam_handle.bam_file == nullptr || bam_handle.hdr == nullptr || bam_handle.idx == nullptr) {
-      Logging::Error("Failed to open BAM: {}", bam_path.string());
+    vec<io::AlignmentReader> bam_handles;
+    bam_handles.reserve(bam_paths.size());
+    for (const auto& bam_path : bam_paths) {
+      auto bam_handle = io::OpenAlignmentReader(bam_path);
+      if (bam_handle.bam_file == nullptr || bam_handle.hdr == nullptr || bam_handle.idx == nullptr) {
+        Logging::Error("Failed to open BAM: {}", bam_path.string());
+        continue;
+      }
+      bam_handles.push_back(std::move(bam_handle));
+    }
+    if (bam_handles.empty()) {
       return {};
     }
-    WarnIfTumorRgAbsent(bam_handle, tumor_rg);
+    for (const auto& bam_handle : bam_handles) {
+      WarnIfTumorRgAbsent(bam_handle, tumor_rg);
+    }
   }
 
   // Enumerate all candidate pairs for fine-grained parallelism
@@ -1246,8 +1338,8 @@ vec<PhaseBlock> RunPhasingParallel(const fs::path& bam_path,
     if (start >= tasks.size()) {
       break;
     }
-    taskflow.emplace([&bam_path, &tumor_rg, &variants, &params, &tasks, &results, start, end]() {
-      PhasePairChunk(bam_path, tumor_rg, variants, params, tasks, {.start = start, .end = end}, results);
+    taskflow.emplace([&bam_paths, &tumor_rg, &variants, &params, &tasks, &results, start, end]() {
+      PhasePairChunk(bam_paths, tumor_rg, variants, params, tasks, {.start = start, .end = end}, results);
     });
   }
 
@@ -1274,6 +1366,14 @@ vec<PhaseBlock> RunPhasingParallel(const fs::path& bam_path,
   }
 
   return blocks;
+}
+
+vec<PhaseBlock> RunPhasingParallel(const fs::path& bam_path,
+                                   const std::string& tumor_rg,
+                                   const vec<Variant>& variants,
+                                   const vec<PhaseGroup>& groups,
+                                   const Params& params) {
+  return RunPhasingParallel(vec<fs::path>{bam_path}, tumor_rg, variants, groups, params);
 }
 
 }  // namespace xoos::svc::phaser

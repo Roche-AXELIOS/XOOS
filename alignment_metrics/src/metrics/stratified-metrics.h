@@ -18,9 +18,9 @@ namespace xoos::alignment_metrics {
 /**
  * @brief Holds one Metrics container per region label, stratifying output by label.
  *
- * In non-stratified mode (the region labels set is empty) this holds a single Metrics container and
- * writes to the top-level output directory, preserving the original output layout. In stratified
- * mode it holds one container per label (in label bit-index order) and writes each to a
+ * In non-stratified mode this holds a single Metrics container and writes to the top-level output
+ * directory, preserving the original output layout. In stratified mode it holds one container per
+ * label (in label bit-index order) and writes each to a
  * per-label subdirectory `<output_dir>/<label>/{accuracy,coverage,read_metrics}`.
  *
  * A genomic position or read may belong to several labels at once; callers route each unit of work
@@ -50,15 +50,10 @@ class StratifiedMetrics {
   const Metrics& At(size_t index) const;
 
   /**
-   * Invoke `fn(Metrics&)` for every container whose label bit is set in `label_mask`. In
-   * non-stratified mode the single container is always visited regardless of `label_mask`.
+   * Invoke `fn(Metrics&)` for every container whose label bit is set in `label_mask`.
    */
   template <std::invocable<Metrics&> Fn>
   void ForEachContainer(const u16 label_mask, const Fn& fn) {
-    if (_labels_empty) {
-      fn(_metrics.front());
-      return;
-    }
     for (size_t index = 0; index < _metrics.size(); ++index) {
       if ((label_mask & (1U << index)) != 0) {
         fn(_metrics.at(index));
@@ -91,8 +86,8 @@ class StratifiedMetrics {
                     const std::string& output_prefix) const;
 
  private:
-  // True when built from an empty region labels set (non-stratified single-container mode).
-  bool _labels_empty;
+  // True when metrics are written in label-specific output directories.
+  bool _stratify_by_label;
   // Label names in bit-index order; empty in non-stratified mode.
   vec<std::string> _label_names;
   // One container per label (or exactly one in non-stratified mode).

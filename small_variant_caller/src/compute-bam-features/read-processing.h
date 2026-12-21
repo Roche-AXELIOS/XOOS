@@ -204,7 +204,7 @@ void UpdateDerivedFeatureValues(UnifiedReferenceFeature& feature);
  * @param variant_features Collection of variant features to be updated
  * @param reference_features Collection of reference features to be updated
  * @param vids Vector of variant IDs at the same position
- * @param include_duplex_lowbq Whether to include duplex_lowbq in duplex_dp and duplex_af calculations
+ * @param include_duplex_lowbq Whether to include duplex_lowbq in the depth and AF calculations
  */
 void UpdateDerivedFeatureValues(VarIdToVarBamFeatures& variant_features,
                                 PosToRefBamFeatures& reference_features,

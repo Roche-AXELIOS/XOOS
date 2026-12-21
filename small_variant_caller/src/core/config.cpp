@@ -1163,6 +1163,7 @@ void SVCConfig::ConfigureGermlineWgsDuplexProfile() {
   normalize_features = FeatureNormalization::kMedianDp;
   decode_yc = YcDecodeMethod::kConsensus;
   min_base_type = BaseType::kSimplex;
+  min_qual_af_rescue = kGermlineWgsMinQualAfRescue;
   snv_model_lgbm_params = kGermlineWgsLargeSnvModelLgbmParams;
   indel_model_lgbm_params = kGermlineWgsLargeIndelModelLgbmParams;
   snv_model_lgbm_prediction_params =
@@ -1195,6 +1196,7 @@ void SVCConfig::ConfigureGermlineWgsSimplexProfile() {
   normalize_features = FeatureNormalization::kMedianDp;
   decode_yc = YcDecodeMethod::kNone;
   min_base_type = BaseType::kSimplex;
+  min_qual_af_rescue = kGermlineWgsMinQualAfRescue;
   snv_model_lgbm_params = kGermlineWgsLargeSnvModelLgbmParams;
   indel_model_lgbm_params = kGermlineWgsLargeIndelModelLgbmParams;
   snv_model_lgbm_prediction_params =

@@ -5,8 +5,10 @@
 
 #include <xoos/io/metadata-util.h>
 #include <xoos/types/fs.h>
+#include <xoos/types/int.h>
 
 #include "alignment-metrics-options.h"
+#include "core/region-labels-set.h"
 #include "metadata/dataset-metadata.h"
 #include "metrics/accuracy-metrics/accuracy-metrics.h"
 #include "metrics/coverage-metrics/coverage-metrics.h"
@@ -24,6 +26,7 @@ namespace xoos::alignment_metrics {
  */
 class Metrics {
  public:
+  u16 region_label{kDefaultRegionLabel};
   std::optional<AccuracyMetrics> accuracy_metrics;
   std::optional<CoverageMetrics> coverage_metrics;
   std::optional<ReadMetrics> read_metrics;

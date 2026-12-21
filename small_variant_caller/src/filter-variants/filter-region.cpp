@@ -249,7 +249,8 @@ void FilterRegionClass::ReconcileGermlineFeatures(const TargetRegion& region,
           _tmp_genotypes,
           out_records,
           {.info = _global_ctx->vcf_info_metadata, .format = _global_ctx->vcf_fmt_metadata},
-          span_deletion_fields);
+          span_deletion_fields,
+          _global_ctx->min_qual_af_rescue);
     }
     if (pass_ref_max_pos.has_value()) {
       // Track the spanning deletion whose REF allele reaches furthest downstream, matching how prev_pass_ref_max_pos is
@@ -681,7 +682,8 @@ void FilterRegionClass::FilterGermlineRegion(const TargetRegion& region, RegionR
                                       _tmp_genotypes,
                                       out_records,
                                       {.info = _global_ctx->vcf_info_metadata, .format = _global_ctx->vcf_fmt_metadata},
-                                      span_deletion_fields);
+                                      span_deletion_fields,
+                                      _global_ctx->min_qual_af_rescue);
     }
   }
 }

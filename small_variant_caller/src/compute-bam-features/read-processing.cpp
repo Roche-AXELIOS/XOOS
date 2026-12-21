@@ -29,13 +29,46 @@ namespace xoos::svc {
 using enum AlignOp;
 using yc_decode::BaseType;
 
-static constexpr f64 kAfqGtDistThreshold = 0.2;
+static constexpr f64 kAfqGtDistThreshold = 1.0;
 static constexpr f64 kAfqGtMinDuplexDp = 4;
 // Maximum possible Manhattan distance between two 3-component allele-frequency vectors whose components each sum
 // to 1; used to convert a distance into a similarity score (`afq_gt* = kAfqGtMaxDistance - distance`).
 static constexpr f64 kAfqGtMaxDistance = 2.0;
 
 namespace {
+// Number of components in an allele-frequency vector: variant AF, other-allele AF, and reference AF.
+constexpr size_t kAfVectorSize{3};
+using AfVector = std::array<f64, kAfVectorSize>;
+
+/**
+ * @brief Associates an AF-based genotype candidate with its distance from the observed AF vector.
+ */
+struct AfqGtDistance {
+  Genotype genotype;
+  f64 distance;
+};
+
+/**
+ * @brief Calculate the Manhattan distance between two allele-frequency vectors.
+ */
+f64 ManhattanDistance(const AfVector& lhs, const AfVector& rhs) {
+  return std::inner_product(
+      lhs.begin(), lhs.end(), rhs.begin(), 0.0, std::plus{}, [](const f64 lhs_value, const f64 rhs_value) {
+        return std::abs(lhs_value - rhs_value);
+      });
+}
+
+/**
+ * @brief Calculate the closest distance to the three GT=0/0 ideal AF vectors.
+ */
+f64 CalculateGt00Distance(const AfVector& observed) {
+  constexpr std::array<AfVector, 3> kIdealGt00 = {
+      AfVector{0.0, 0.0, 1.0}, AfVector{0.0, 1.0, 0.0}, AfVector{0.0, 0.5, 0.5}};
+  return std::ranges::min({ManhattanDistance(observed, kIdealGt00[0]),
+                           ManhattanDistance(observed, kIdealGt00[1]),
+                           ManhattanDistance(observed, kIdealGt00[2])});
+}
+
 // Weight applied to duplex reads when computing the weighted score; duplex reads consist of a plus and a
 // minus read for v9.2 chemistry, so they count double relative to non-duplex reads.
 constexpr f64 kDuplexWeight{2.0};
@@ -100,8 +133,8 @@ void AccumulateIndelClassSupport(UnifiedReferenceFeature& ref_feat, const Varian
  * @brief Compute the allele-frequency-based genotype-quality features for a variant.
  *
  * Scores how closely the duplex allele-frequency vector (variant AF, other-allele AF, reference AF) matches the ideal
- * vectors for the 0/1, 1/1, and 1/2 genotypes, and calls the closest genotype when the position has enough duplex depth
- * and one genotype is a clear, unique best match.
+ * vectors for the 0/0, 0/1, 1/1, and 1/2 genotypes, and calls the closest genotype when the position has enough duplex
+ * depth and one genotype is a clear, unique best match. The 0/0 genotype uses the closest of its three ideal vectors.
  *
  * @param var_feat Variant feature to populate (afq_gt01, afq_gt11, afq_gt12, duplex_gq, afq_gt).
  * @param var_af Variant-allele duplex allele frequency at the position.
@@ -113,47 +146,35 @@ void AccumulateIndelClassSupport(UnifiedReferenceFeature& ref_feat, const Varian
 // genotype assignment is unaffected by the storage narrowing of `duplex_af`/`duplex_other_af` at exact thresholds.
 void ComputeAfqGenotypeFeatures(
     UnifiedVariantFeature& var_feat, const f64 var_af, const f64 var_other_af, const f64 ref_af, const f64 duplex_dp) {
-  // Number of components in an allele-frequency vector: variant AF, other-allele AF, and reference AF.
-  constexpr size_t kAfVectorSize{3};
-  using AfVector = std::array<f64, kAfVectorSize>;
-  // Manhattan distance: sum of absolute per-component differences.
-  const auto manhattan = [](const AfVector& a, const AfVector& b) {
-    return std::inner_product(
-        a.begin(), a.end(), b.begin(), 0.0, std::plus{}, [](const f64 x, const f64 y) { return std::abs(x - y); });
-  };
-  // Observed duplex AF vector (variant AF, other-allele AF, reference AF) and the ideal vectors for each genotype.
+  constexpr size_t kGt01DistanceIndex{1};
+  constexpr size_t kGt11DistanceIndex{2};
+  constexpr size_t kGt12DistanceIndex{3};
   const AfVector observed = {var_af, var_other_af, ref_af};
-  const AfVector ideal_gt01 = {0.5, 0.0, 0.5};
-  const AfVector ideal_gt11 = {1.0, 0.0, 0.0};
-  const AfVector ideal_gt12 = {0.5, 0.5, 0.0};
-  const f64 dist_gt01 = manhattan(observed, ideal_gt01);
-  const f64 dist_gt11 = manhattan(observed, ideal_gt11);
-  const f64 dist_gt12 = manhattan(observed, ideal_gt12);
-  var_feat.afq_gt01 = kAfqGtMaxDistance - dist_gt01;
-  var_feat.afq_gt11 = kAfqGtMaxDistance - dist_gt11;
-  var_feat.afq_gt12 = kAfqGtMaxDistance - dist_gt12;
-  const f64 min_dist = std::min({dist_gt01, dist_gt11, dist_gt12});
+
+  const std::array<AfqGtDistance, 4> distances = {
+      AfqGtDistance{.genotype = Genotype::kGT00, .distance = CalculateGt00Distance(observed)},
+      AfqGtDistance{.genotype = Genotype::kGT01, .distance = ManhattanDistance(observed, {0.5, 0.0, 0.5})},
+      AfqGtDistance{.genotype = Genotype::kGT11, .distance = ManhattanDistance(observed, {1.0, 0.0, 0.0})},
+      AfqGtDistance{.genotype = Genotype::kGT12, .distance = ManhattanDistance(observed, {0.5, 0.5, 0.0})}};
+
+  var_feat.afq_gt01 = kAfqGtMaxDistance - distances[kGt01DistanceIndex].distance;
+  var_feat.afq_gt11 = kAfqGtMaxDistance - distances[kGt11DistanceIndex].distance;
+  var_feat.afq_gt12 = kAfqGtMaxDistance - distances[kGt12DistanceIndex].distance;
+  const auto* const closest = std::ranges::min_element(
+      distances, [](const AfqGtDistance& lhs, const AfqGtDistance& rhs) { return lhs.distance < rhs.distance; });
+  const f64 min_dist = closest->distance;
   var_feat.duplex_gq = (1.0 - min_dist) * duplex_dp;
   var_feat.afq_gt = Genotype::kGT00;
   if (duplex_dp < kAfqGtMinDuplexDp || min_dist > kAfqGtDistThreshold) {
     return;
   }
-  const std::array<bool, 3> is_min = {math::IsEqualWithTolerance(dist_gt01, min_dist),
-                                      math::IsEqualWithTolerance(dist_gt11, min_dist),
-                                      math::IsEqualWithTolerance(dist_gt12, min_dist)};
-  // Only call a genotype when exactly one candidate is the unique closest match.
-  if (std::ranges::count(is_min, true) != 1) {
+  const auto min_count = std::ranges::count_if(distances, [min_dist](const AfqGtDistance& candidate) {
+    return math::IsEqualWithTolerance(candidate.distance, min_dist);
+  });
+  if (min_count != 1) {
     return;
   }
-  // NOSONAR(cpp:M23_002) — not always true: the `std::ranges::count(is_min, true) != 1` early return above
-  // guarantees exactly one is_min element is true here, so this reaches the else branches for the kGT11/kGT12 cases.
-  if (is_min[0]) {  // NOSONAR(cpp:M23_002)
-    var_feat.afq_gt = Genotype::kGT01;
-  } else if (is_min[1]) {
-    var_feat.afq_gt = Genotype::kGT11;
-  } else {
-    var_feat.afq_gt = Genotype::kGT12;
-  }
+  var_feat.afq_gt = closest->genotype;
 }
 
 /**
@@ -180,18 +201,18 @@ void UpdateVariantAlleleFrequencies(UnifiedVariantFeature& var_feat,
     var_feat.bq_af = static_cast<f32>(var_feat.baseq_sum / total_baseq_sum);
     ref_feat.bq_af = static_cast<f32>(ref_feat.nonhomopolymer_baseq_sum / total_baseq_sum);
   }
-  const f64 var_duplex = (include_duplex_lowbq ? var_feat.duplex_lowbq : 0) + var_feat.duplex;
-  const f64 ref_duplex = (include_duplex_lowbq ? ref_feat.duplex_lowbq : 0) + ref_feat.support;
-  // Compute duplex AFs in full precision; store as f32 but keep the f64 values for genotype assignment.
+  const f64 var_support = (include_duplex_lowbq ? var_feat.duplex_lowbq : 0) + var_feat.support;
+  const f64 ref_support = (include_duplex_lowbq ? ref_feat.duplex_lowbq : 0) + ref_feat.support;
+  // Compute support-based AFs in full precision; store them in the release branch's historical duplex AF fields.
   f64 var_duplex_af = 0;
   f64 ref_duplex_af = 0;
   if (ref_feat.duplex_dp > 0) {
-    var_duplex_af = var_duplex / ref_feat.duplex_dp;
-    ref_duplex_af = ref_duplex / ref_feat.duplex_dp;
+    var_duplex_af = var_support / ref_feat.duplex_dp;
+    ref_duplex_af = ref_support / ref_feat.duplex_dp;
   }
   var_feat.duplex_af = static_cast<f32>(var_duplex_af);
   ref_feat.duplex_af = static_cast<f32>(ref_duplex_af);
-  var_feat.duplex_other = std::max(0.0, ref_feat.duplex_dp - var_duplex - ref_duplex);
+  var_feat.duplex_other = std::max(0.0, ref_feat.duplex_dp - var_support - ref_support);
   const f64 var_duplex_other_af = std::max(0.0, 1.0 - var_duplex_af - ref_duplex_af);
   var_feat.duplex_other_af = static_cast<f32>(var_duplex_other_af);
   ComputeAfqGenotypeFeatures(var_feat, var_duplex_af, var_duplex_other_af, ref_duplex_af, ref_feat.duplex_dp);
@@ -289,10 +310,10 @@ void UpdateDerivedFeatureValues(VarIdToVarBamFeatures& variant_features,
   auto& ref_feat = reference_features[vids[0].GetRefFeaturePos()];
   UpdateDerivedFeatureValues(ref_feat);
 
-  // Tally total MAPQ sum, total BASEQ sum, duplex DP, and number of variants at this position.
+  // Tally total MAPQ sum, total BASEQ sum, AF depth, and number of variants at this position.
   u32 total_mapq_sum = ref_feat.nonhomopolymer_mapq_sum;
   f64 total_baseq_sum = ref_feat.nonhomopolymer_baseq_sum;
-  ref_feat.duplex_dp = (include_duplex_lowbq ? ref_feat.duplex_lowbq : 0) + ref_feat.support;
+  ref_feat.duplex_dp = static_cast<f64>(ref_feat.support) + (include_duplex_lowbq ? ref_feat.duplex_lowbq : 0);
   ref_feat.num_alt = 0;
   for (const auto& vid : vids) {
     const auto itr = variant_features.find(vid);
@@ -301,8 +322,8 @@ void UpdateDerivedFeatureValues(VarIdToVarBamFeatures& variant_features,
       const auto& var_feat = itr->second;
       total_mapq_sum += var_feat.mapq_sum;
       total_baseq_sum += var_feat.baseq_sum;
-      // Compute the total duplex dp here over all variant and ref positions with regular and lowbq
-      ref_feat.duplex_dp += (include_duplex_lowbq ? var_feat.duplex_lowbq : 0) + var_feat.duplex;
+      // Compute the total support depth over all variant and reference positions, including optional lowbq support.
+      ref_feat.duplex_dp += static_cast<f64>(var_feat.support) + (include_duplex_lowbq ? var_feat.duplex_lowbq : 0);
     }
   }
   // Note: per-position aggregate features (indel/SNV support, AF, and log-ratios) are computed separately in
@@ -320,12 +341,12 @@ void UpdateDerivedFeatureValues(VarIdToVarBamFeatures& variant_features,
 
     // Update features that depend on both variant-specific and reference position specific values and totals.
     UpdateVariantAlleleFrequencies(var_feat, ref_feat, total_mapq_sum, total_baseq_sum, include_duplex_lowbq);
-    const u32 duplex_sum = var_feat.duplex + ref_feat.nonhomopolymer_support;
-    if (duplex_sum > 0) {
-      const auto duplex = static_cast<f64>(var_feat.duplex);
-      var_feat.adt = std::abs(duplex - ref_feat.nonhomopolymer_support) / duplex_sum;
-      var_feat.adtl = std::log10(duplex_sum) * var_feat.adt;
-      var_feat.indel_af = static_cast<f32>(duplex / duplex_sum);
+    const u32 support_sum = var_feat.support + ref_feat.nonhomopolymer_support;
+    if (support_sum > 0) {
+      const auto support = static_cast<f64>(var_feat.support);
+      var_feat.adt = std::abs(support - ref_feat.nonhomopolymer_support) / support_sum;
+      var_feat.adtl = std::log10(support_sum) * var_feat.adt;
+      var_feat.indel_af = static_cast<f32>(support / support_sum);
     }
   }
 }
@@ -338,60 +359,58 @@ void UpdateAggregateFeatures(VarIdToVarBamFeatures& variant_features,
   // variants reported at the same locus — SNVs, insertions, and deletions — share the same aggregate values.
   auto& ref_feat = reference_features[vids[0].GetAggFeaturePos()];
 
-  // Duplex depth denominator: total duplex depth at this raw position = reference-matching duplex support plus the
-  // summed duplex support of every non-deletion alt allele reported here. Like the original ref_feat.duplex_dp, the
-  // reference term is ref_feat.support. These multi-allelic aggregate features intentionally use the duplex count only
-  // and never the duplex_lowbq reads, regardless of the --include-duplex-lowbq CLI option (unlike ref_feat.duplex_dp /
-  // duplex_af, which the option still governs), so no ref_feat.duplex_lowbq term is added.
+  // Support depth denominator: total depth at this raw position = reference-matching support plus the summed support
+  // of every non-deletion alt allele reported here. These aggregate features use regular support only and never the
+  // duplex_lowbq reads, regardless of the --include-duplex-lowbq CLI option.
   //
   // Deletion reads carry a CIGAR match at the anchor base P (the deletion itself is at P+1), so they are already
   // counted in ref_feat.support@P. Because these aggregate features are keyed to the raw position P, a deletion read
-  // would otherwise be counted twice in the denominator: once as reference support and once as its own alt duplex
+  // would otherwise be counted twice in the denominator: once as reference support and once as its own alt support
   // support. Insertion reads do not have this issue — the match op preceding the insertion is skipped, so insertion
   // reads never increment ref_feat.support@P. To avoid double-counting, deletion alt support is not added to the
   // denominator; deletion reads contribute their single count via the reference term already in ref_feat.support.
-  // Accumulates integer duplex read counts (ref_feat.support and per-variant duplex counts are both u32), so u32.
-  u32 total_duplex_dp = ref_feat.support;
+  // Accumulates integer read counts (ref_feat.support and per-variant support counts are both u32), so u32.
+  u32 total_depth = ref_feat.support;
   for (const auto& vid : vids) {
     const auto itr = variant_features.find(vid);
     if (itr == variant_features.end()) {
       continue;
     }
     const auto& var_feat = itr->second;
-    // Per-variant duplex depth. Feeds the per-class support numerator (always) and the summed denominator. Uses the
-    // duplex count only, never the duplex_lowbq reads (see denominator note above). Integer read count (u32).
-    const u32 var_duplex_dp = var_feat.duplex;
+    // Per-variant support count. Feeds the per-class support numerator and the summed denominator. Uses the regular
+    // support count only, never the duplex_lowbq reads (see denominator note above).
+    const u32 support_count = var_feat.support;
     // Deletion reads are already inside ref_feat.support (anchor match at P), so adding them here too would
-    // double-count them in the denominator. Add only non-deletion alt duplex support; deletion reads keep their
+    // double-count them in the denominator. Add only non-deletion alt support; deletion reads keep their
     // single contribution via the reference term. Deletions still count toward their per-class support numerator
     // below. (Insertion/SNV reads are not in ref_feat.support at P, so they must be added here.)
     if (vid.type != VariantType::kDeletion) {
-      total_duplex_dp += var_duplex_dp;
+      total_depth += support_count;
     }
-    // Aggregate duplex support across all alt alleles at this position, bucketed by indel class.
+    // Aggregate support across all alt alleles at this position, bucketed by indel class.
     if (vid.type == VariantType::kDeletion || vid.type == VariantType::kInsertion) {
-      AccumulateIndelClassSupport(ref_feat, vid, var_duplex_dp);
+      AccumulateIndelClassSupport(ref_feat, vid, support_count);
     } else if (vid.type == VariantType::kSNV) {
-      // Aggregate duplex support across all SNV alt alleles at this position. Models SNVs co-occurring at the same
+      // Aggregate support across all SNV alt alleles at this position. Models SNVs co-occurring at the same
       // locus as an indel (and equals the SNV's own support when the variant itself is a lone SNV at the position).
-      ref_feat.snv_support += var_duplex_dp;
+      ref_feat.snv_support += support_count;
     }
   }
-  // Per-position allele frequencies, normalized by total duplex depth at this position. dp is f64, so the u32 support
-  // numerators promote to floating point before division; results are narrowed to the f32 af fields.
-  if (total_duplex_dp > 0) {
-    const auto dp = static_cast<f64>(total_duplex_dp);
-    ref_feat.del_1bp_af = static_cast<f32>(ref_feat.del_1bp_support / dp);
-    ref_feat.del_2bp_af = static_cast<f32>(ref_feat.del_2bp_support / dp);
-    ref_feat.del_3bp_af = static_cast<f32>(ref_feat.del_3bp_support / dp);
-    ref_feat.del_gt3bp_af = static_cast<f32>(ref_feat.del_gt3bp_support / dp);
-    ref_feat.ins_1bp_af = static_cast<f32>(ref_feat.ins_1bp_support / dp);
-    ref_feat.ins_2bp_af = static_cast<f32>(ref_feat.ins_2bp_support / dp);
-    ref_feat.ins_3bp_af = static_cast<f32>(ref_feat.ins_3bp_support / dp);
-    ref_feat.ins_gt3bp_af = static_cast<f32>(ref_feat.ins_gt3bp_support / dp);
-    ref_feat.snv_af = static_cast<f32>(ref_feat.snv_support / dp);
+  // Per-position allele frequencies, normalized by total support depth at this position. depth is f64, so the u32
+  // support numerators promote to floating point before division; results are narrowed to the f32 af fields.
+  if (total_depth > 0) {
+    const auto depth = static_cast<f64>(total_depth);
+    ref_feat.del_1bp_af = static_cast<f32>(ref_feat.del_1bp_support / depth);
+    ref_feat.del_2bp_af = static_cast<f32>(ref_feat.del_2bp_support / depth);
+    ref_feat.del_3bp_af = static_cast<f32>(ref_feat.del_3bp_support / depth);
+    ref_feat.del_gt3bp_af = static_cast<f32>(ref_feat.del_gt3bp_support / depth);
+    ref_feat.ins_1bp_af = static_cast<f32>(ref_feat.ins_1bp_support / depth);
+    ref_feat.ins_2bp_af = static_cast<f32>(ref_feat.ins_2bp_support / depth);
+    ref_feat.ins_3bp_af = static_cast<f32>(ref_feat.ins_3bp_support / depth);
+    ref_feat.ins_gt3bp_af = static_cast<f32>(ref_feat.ins_gt3bp_support / depth);
+    ref_feat.snv_af = static_cast<f32>(ref_feat.snv_support / depth);
   }
-  // Natural-log ratios of indel-class duplex depths. Adding 1 to both numerator and denominator avoids
+  // Natural-log ratios of indel-class support counts. Adding 1 to both numerator and denominator avoids
   // division by zero and log(0). The support fields are u32, so the +1.0 literal forces floating-point division
   // (integer division here would truncate the ratio to 0 or 1 and corrupt the feature); results narrow to f32.
   ref_feat.del_1bp_ins_1bp_af_logratio =

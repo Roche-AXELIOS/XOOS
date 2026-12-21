@@ -949,14 +949,13 @@ def _apply_workflow_config(  # noqa: PLR0913
     """Parse a workflow config YAML and derive run parameters.
 
     Explicit CLI values (non-None) are preserved; only None fields are
-    filled from the YAML.  *passthrough* is mutated in place to inject
-    derived analysis params and the ``--workflow_config`` provenance arg.
+    filled from the YAML.  *passthrough* is mutated in place to add the
+    ``--workflow_config`` provenance arg.
 
     Raises ``ValueError`` on invalid YAML or derivation errors.
     """
     from pipeline_launcher.workflow_config import (
         derive_file_type,
-        derive_pipeline_params,
         derive_run_dir,
         derive_run_type,
         generate_samplesheet_csv,
@@ -983,13 +982,6 @@ def _apply_workflow_config(  # noqa: PLR0913
     if samplesheet is None and wf.samples:
         stage_dir = launcher_cwd / ".xoos_stage"
         samplesheet = str(generate_samplesheet_csv(wf, stage_dir))
-
-    # Inject analysis params as low-priority passthrough args.
-    derived_params = derive_pipeline_params(wf)
-    existing_keys = _passthrough_param_keys(passthrough)
-    for k, v in derived_params.items():
-        if k not in existing_keys:
-            passthrough.extend([f"--{k}", v])
 
     # Reference genome existence check.
     warn_reference_integrity(

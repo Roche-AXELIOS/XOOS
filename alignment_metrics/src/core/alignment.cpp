@@ -271,6 +271,7 @@ void RecordSoftClipRegionCoverageBySA(const vec<u32>& supplementary_cigar,
 void AccumulateSupplementaryCoverage(const SaTag& supplementary,
                                      const SaTagFilter& filter,
                                      const RegionLookupTable& regions_of_interest,
+                                     const u16 label_of_interest,
                                      const u32 primary_flag,
                                      const bool primary_is_reverse,
                                      vec<SoftClipRegion>& soft_clip_regions,
@@ -282,9 +283,15 @@ void AccumulateSupplementaryCoverage(const SaTag& supplementary,
   const s64 supplementary_reference_length =
       bam_cigar2rlen(static_cast<int>(supplementary.cigar.size()), supplementary.cigar.data());
   const Interval supplementary_span{supplementary.pos, supplementary.pos + supplementary_reference_length};
-  if (regions_of_interest.HasBedFile() &&
-      !regions_of_interest.OverlapsAnyRegionOfInterest(supplementary.rname, supplementary_span)) {
-    return;
+  if (regions_of_interest.HasBedFile()) {
+    const bool overlaps_region =
+        regions_of_interest.GetLabels().Empty()
+            ? regions_of_interest.OverlapsAnyRegionOfInterest(supplementary.rname, supplementary_span)
+            : (regions_of_interest.GetLabelsForInterval(supplementary.rname, supplementary_span) & label_of_interest) !=
+                  0;
+    if (!overlaps_region) {
+      return;
+    }
   }
 
   // Supplementary alignment flag inferred from the primary alignment's flags and the SA tag's strand field.
@@ -318,8 +325,9 @@ void AccumulateSupplementaryCoverage(const SaTag& supplementary,
 
 }  // namespace
 
-SoftClipBaseCounts Alignment::CountSoftClippedBasesWithSupplementary(
-    const SaTagFilter& filter, const RegionLookupTable& regions_of_interest) const {
+SoftClipBaseCounts Alignment::CountSoftClippedBasesWithSupplementary(const SaTagFilter& filter,
+                                                                     const RegionLookupTable& regions_of_interest,
+                                                                     const u16 label_of_interest) const {
   SoftClipBaseCounts counts{};
   if (read_length == 0) {
     return counts;
@@ -354,8 +362,14 @@ SoftClipBaseCounts Alignment::CountSoftClippedBasesWithSupplementary(
   // is on the opposite strand of the primary, aligning its read cursor with the primary's
   // stored-query coordinate frame.
   for (const SaTag& supplementary : supplementary_alignments) {
-    AccumulateSupplementaryCoverage(
-        supplementary, filter, regions_of_interest, primary_flag, primary_is_reverse, soft_clip_regions, counts);
+    AccumulateSupplementaryCoverage(supplementary,
+                                    filter,
+                                    regions_of_interest,
+                                    label_of_interest,
+                                    primary_flag,
+                                    primary_is_reverse,
+                                    soft_clip_regions,
+                                    counts);
   }
 
   for (const SoftClipRegion& region : soft_clip_regions) {

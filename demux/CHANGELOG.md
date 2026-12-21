@@ -7,6 +7,30 @@ All notable changes to Demux will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1]
+
+### Fixed
+
+- Fixed 2 bugs in `"type": "simplex"` (e.g. `YS-NEW`, `I2X-S-DX`, etc.) adapters:
+  - We now score and threshold the 5′ and 3′ ends independently, preventing a strong match on one end from rescuing weak same sid which caused overtrimming.
+  - We now evaluate all SID matches at the same start position not just the lowest score partial match before ranking the complete SID-plus-flanking adapter alignments, consistently computing the optimal scores of overlapping same-sid adapter matches.
+
+### Changed
+
+- Updated RDB packed `molecular_traces_qscores` decoding to use the Phred+33 mapping `)./6` (Q8, Q13, Q14, Q21).
+
+### Known issues
+
+- **Sample-count limit:** More than 256 samples cannot be processed in one run. Split larger sheets into batches and rerun on `raw_failed`; assignments may favor earlier batches. Support for more than 256 samples per run is planned.
+- **Existing YS behavior identified during 1.2.0 validation:** In a no-adapter negative control with 105 SIDs, YS wrote 0.49% of reads to sample output, compared with 0.03% for the slower YS-NEW design.
+  More SIDs increase opportunities for a non-specific single-SID match; smaller pools reduce but do not eliminate this behavior.
+  Consider YS-NEW if the YS rate is too high. For YS-NEW, increase `--min-score` and revalidate assignment sensitivity; use `--read-length-mode full-only` to discard partial reads when they are not needed.
+- **Long-standing SBX-D long-read trimming limitation:** Present since the first public Demux release and identified during 1.2.0 validation, a long SBX-D consensus can be trimmed at an incorrect boundary when the double-read heuristic selects an unrelated start-adapter match.
+  SBX-D read-length distributions can show an artificial inflection around 430 bases.
+  Review long-read trim boundaries before downstream analysis; no configuration workaround is available in 1.2.1.
+- **Custom adapter support added in 1.2.0:** Custom designs have limitations with fixed terminal sequences shorter than 8 bases, nonstandard duplex linker or stem structures, and exceptionally complex simplex fixed regions.
+  These limitations remain in 1.2.1; use bundled designs where possible and validate custom designs before analysis. Bundled adapter designs are not affected.
+
 ## [1.2.0]
 
 ### Added
@@ -171,6 +195,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Strand index generation via `demux_strand_index`.
 
 <!-- Version comparison links -->
+[1.2.1]: https://github.com/Roche-AXELIOS/XOOS/compare/1.2.0...1.2.1
 [1.2.0]: https://github.com/Roche-AXELIOS/XOOS/compare/1.1.0...1.2.0
 [1.1.0]: https://github.com/Roche-AXELIOS/XOOS/compare/1.0.0...1.1.0
 [1.0.0]: https://github.com/Roche-AXELIOS/XOOS/releases/tag/1.0.0

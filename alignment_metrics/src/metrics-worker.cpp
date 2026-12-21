@@ -41,9 +41,8 @@ void InitializeHomopolymerStats(const std::vector<ReferenceHomopolymer>& hp_regi
   for (const auto& [start, end, base, labels] : hp_regions) {
     const auto hp_length = static_cast<u8>(end - start + 1);
     const char hp_base = base;
-    // Each reference homopolymer carries the label bit vector of its subregion (see
-    // FindReferenceHomopolymers). Increment the total HP count only in the label containers this
-    // homopolymer belongs to, so per-label HP denominators stay correct.
+    // Each reference homopolymer carries the label bitvector of the subregions that
+    // fully cover this homopolymer.
     metrics.ForEachContainer(labels, [hp_base, hp_length](Metrics& target) {
       if (target.accuracy_metrics.has_value() && target.accuracy_metrics->hp_stats.has_value()) {
         target.accuracy_metrics->hp_stats->IncrementHpCount(HpStatKey{.base = hp_base, .hp_length = hp_length});
@@ -52,6 +51,7 @@ void InitializeHomopolymerStats(const std::vector<ReferenceHomopolymer>& hp_regi
     for (auto i = start; i <= end; ++i) {
       if (pileups.at(i - ToUnsigned(super_region.start)).valid) {
         pileups.at(i - ToUnsigned(super_region.start)).is_part_of_hp = true;
+        pileups.at(i - ToUnsigned(super_region.start)).reference_context.hp_labels = labels;
         if (i == start) {
           pileups.at(i - ToUnsigned(super_region.start)).reference_context.hp_length = hp_length;
           pileups.at(i - ToUnsigned(super_region.start)).reference_context.hp_base = hp_base;
@@ -225,7 +225,7 @@ void MetricsWorker::Initialize(const SuperRegion& super_region,
       if (pileup.valid) {
         pileup.depth_profile.Reset();
         pileup.error_profile.Reset();
-        pileup.hp_error_profile.Reset();
+        pileup.hp_profile.Reset();
         pileup.reference_context.Reset();
         pileup.valid = false;
         pileup.is_part_of_hp = false;
@@ -261,12 +261,8 @@ void MetricsWorker::Initialize(const SuperRegion& super_region,
   }
   // If we are calculating homopolymer metrics, set `is_part_of_hp` to true for all positions in the homopolymer regions
   if (_options.calculate_hp_metrics) {
-    const std::vector<ReferenceHomopolymer> hp_regions = FindReferenceHomopolymers(*_ref_seq,
-                                                                                   _options.min_hp_length,
-                                                                                   _options.max_hp_length,
-                                                                                   super_region,
-                                                                                   _options.hp_subsampling_fraction,
-                                                                                   _options.hp_subsampling_seed);
+    const std::vector<ReferenceHomopolymer> hp_regions =
+        FindReferenceHomopolymers(*_ref_seq, _options.min_hp_length, _options.max_hp_length, super_region);
     InitializeHomopolymerStats(hp_regions, super_region, *_labeled_metrics, _pileups);
   }
   // Clear internal states
@@ -381,27 +377,22 @@ void MetricsWorker::ProcessNoCoverageRegion(const Interval& region, std::optiona
   }
 }
 
-void MetricsWorker::UpdateHomopolymerSpanningCoverage(Alignment& alignment, const s64 ref_pos) {
+void MetricsWorker::FindReadHomopolymers(Alignment& alignment, const s64 ref_pos) {
   const auto ref_end = alignment.rpos + alignment.reference_length;
   for (s64 i = ref_pos; i < alignment.reference_length + alignment.rpos; ++i) {
     const size_t relative_position = i - _current_super_region.start;
     if (relative_position < _pileups.size() && _pileups.at(relative_position).valid &&
         _pileups.at(relative_position).is_part_of_hp &&
         _pileups.at(relative_position).reference_context.relative_position_within_hp == 0) {
-      ++_pileups.at(relative_position).hp_error_profile.total_reads;
+      ++_pileups.at(relative_position).hp_profile.total_reads;
       // If the read spans the entire HP region with at least `kRequiredAnchorOverlap` bases on each
       // side, then it contributes to the spanning coverage
       const s64 hp_start = i;
       const s64 hp_end = i + _pileups.at(relative_position).reference_context.hp_length;
       if (std::cmp_greater_equal(hp_start - ref_pos, kRequiredAnchorOverlap) &&
           std::cmp_greater_equal(ref_end - hp_end, kRequiredAnchorOverlap)) {
-        ++_pileups.at(relative_position).hp_error_profile.spanning_reads;
-        // Each read carries an `hp_error_profile` object that records the errors and base qualities
-        // for each homopolymer region covered by the read. This object is aggregated into the pileup's
-        // `hp_error_profile` object after the read has been fully processed. We initialize the `hp_error_profile`
-        // by marking the `valid` field to true for the first base of the homopolymer region that is covered by the
-        // read.
-        alignment.hp_error_profile[hp_start].valid = true;
+        ++_pileups.at(relative_position).hp_profile.spanning_reads;
+        alignment.read_homopolymers[hp_start].is_spanning = true;
       }
     }
   }
@@ -446,17 +437,17 @@ void MetricsWorker::ProcessAlignment(Alignment& alignment) {
   u32 query_pos = alignment.qpos;
 
   // Increment total coverage and spanning coverage for homopolymer positions that are covered by this read
+  // Also initialize the read's per-homopolymer error profiles for this alignment
   if (_options.metric_types.has_accuracy_metrics && _options.calculate_hp_metrics) {
-    UpdateHomopolymerSpanningCoverage(alignment, ref_pos);
+    FindReadHomopolymers(alignment, ref_pos);
   }
   // Iterate through each CIGAR operation if base-level metrics (accuracy or coverage) are enabled
   if (_options.metric_types.has_accuracy_metrics || _options.metric_types.has_coverage_metrics) {
     ProcessCigarOps(alignment, ref_pos, query_pos);
   }
-
-  // After processing all CIGAR operations, handle homopolymer errors for the read if applicable
+  // After processing all CIGAR operations, attribute read homopolymer errors to the appropriate pileup entries
   if (_options.metric_types.has_accuracy_metrics && _options.calculate_hp_metrics) {
-    HandleHomopolymerErrors(alignment);
+    FinalizeHomopolymerErrorCounts(alignment);
   }
 }
 
@@ -477,7 +468,8 @@ void MetricsWorker::RecordRead(const Alignment& alignment, const bool passes_rea
                                    alignment.alignment_metadata,
                                    SaTagFilter{.min_mapq = _options.min_mapq, .exclude_flags = _options.exclude_flags},
                                    passes_read_filter,
-                                   _region_lookup_table);
+                                   _region_lookup_table,
+                                   target.region_label);
     }
   };
   if (is_unmapped) {
@@ -547,19 +539,18 @@ void MetricsWorker::RecordMatch(
     return;
   }
   const char query_base = io::GetBase(bam_get_seq(alignment.alignment_ptr), query_pos + query_offset);
+  const bool ref_position_valid = _ref_seq.has_value() && !_ref_seq->empty() &&
+                                  rpos - _current_super_region.start >= 0 &&
+                                  rpos - _current_super_region.start < ToSigned(_ref_seq->size());
+  const auto ref_index = ref_position_valid ? ToUnsigned(rpos - _current_super_region.start) : 0;
+  const char ref_base = ref_position_valid ? _ref_seq->at(ref_index) : 'N';
+  const bool is_mismatch = IsMismatch(_options.include_ambiguous_reference_bases, ref_base, query_base);
   if (_options.metric_types.has_accuracy_metrics) {
-    // Check if rpos is within the region of interest
-    const bool ref_position_valid = _ref_seq.has_value() && !_ref_seq->empty() &&
-                                    rpos - _current_super_region.start >= 0 &&
-                                    rpos - _current_super_region.start < ToSigned(_ref_seq->size());
-    const auto ref_index = ref_position_valid ? ToUnsigned(rpos - _current_super_region.start) : 0;
-    const char ref_base = ref_position_valid ? _ref_seq->at(ref_index) : 'N';
     const bool passes_quality_filter =
         alignment.qualities.modified_qualities.at(query_pos + query_offset) >= _options.min_baseq &&
         alignment.qualities.modified_base_types.at(query_pos + query_offset) >= _options.min_base_type &&
         sequence::IsACGT(query_base);
     // Only update error profile if the base passes quality filters
-    const bool is_mismatch = IsMismatch(_options.include_ambiguous_reference_bases, ref_base, query_base);
     if (passes_quality_filter && ref_position_valid) {
       pileup.error_profile.AddAlignedBase(alignment.alignment_metadata);
       if (is_mismatch) {
@@ -571,6 +562,7 @@ void MetricsWorker::RecordMatch(
     const u8 qual = alignment.qualities.modified_qualities.at(query_pos + query_offset);
     pileup.error_profile.AddQscoreData(qual, is_mismatch, alignment.alignment_metadata);
   }
+
   if (_options.metric_types.has_coverage_metrics) {
     const bool is_concordant_duplex =
         alignment.qualities.modified_base_types.at(query_pos + query_offset) == yc_decode::BaseType::kConcordant &&
@@ -584,29 +576,33 @@ void MetricsWorker::RecordMatch(
   }
 }
 
-void MetricsWorker::RecordMatchHomopolymerError(
-    const Pileup& pileup, Alignment& alignment, const s64 rpos, const u32 query_pos, const u32 query_offset) {
-  // Handle homopolymer error if the match is part of a homopolymer and the user has specified to calculate
-  // homopolymer metrics
-  if (!_options.metric_types.has_accuracy_metrics || !_options.calculate_hp_metrics || !pileup.is_part_of_hp) {
+void MetricsWorker::RecordMatchInHomopolymer(Alignment& alignment,
+                                             const u8 relative_position_within_hp,
+                                             const s64 rpos,
+                                             const u32 query_pos,
+                                             const u32 query_offset) {
+  if (!_options.metric_types.has_accuracy_metrics || !_options.calculate_hp_metrics) {
     return;
   }
   const char query_base = io::GetBase(bam_get_seq(alignment.alignment_ptr), query_pos + query_offset);
   const bool ref_position_valid = _ref_seq.has_value() && !_ref_seq->empty() &&
                                   rpos - _current_super_region.start >= 0 &&
                                   rpos - _current_super_region.start < ToSigned(_ref_seq->size());
-  const char& ref_base = ref_position_valid ? _ref_seq->at(rpos - _current_super_region.start) : 'N';
-  const u8 relative_position_within_hp = pileup.reference_context.relative_position_within_hp;
-  alignment.hp_error_profile[rpos - relative_position_within_hp].UpdateMinQuality(
-      alignment.qualities.qualities.at(query_pos + query_offset));
-  alignment.hp_error_profile[rpos - relative_position_within_hp].UpdateMinBaseType(
-      alignment.qualities.base_types.at(query_pos + query_offset));
-  const bool passes_hp_quality_filter =
-      alignment.qualities.qualities.at(query_pos + query_offset) >= _options.min_baseq &&
-      alignment.qualities.base_types.at(query_pos + query_offset) >= _options.min_base_type &&
-      sequence::IsACGT(ref_base) && sequence::IsACGT(query_base);
+  const auto ref_index = ref_position_valid ? ToUnsigned(rpos - _current_super_region.start) : 0;
+  const char ref_base = ref_position_valid ? _ref_seq->at(ref_index) : 'N';
+  const s64 hp_start = rpos - relative_position_within_hp;
+  if (!alignment.read_homopolymers.contains(hp_start) || !alignment.read_homopolymers.at(hp_start).is_spanning) {
+    return;
+  }
+  auto& read_hp_profile = alignment.read_homopolymers.at(hp_start);
+  const u32 query_index = query_pos + query_offset;
+  read_hp_profile.RecordBase(
+      alignment.qualities.qualities.at(query_index), alignment.qualities.base_types.at(query_index), _options);
+  const bool passes_hp_quality_filter = alignment.qualities.qualities.at(query_index) >= _options.min_baseq &&
+                                        alignment.qualities.base_types.at(query_index) >= _options.min_base_type &&
+                                        sequence::IsACGT(ref_base) && sequence::IsACGT(query_base);
   if (passes_hp_quality_filter && query_base != ref_base) {
-    alignment.hp_error_profile[rpos - relative_position_within_hp].AddSubstitution(relative_position_within_hp);
+    read_hp_profile.RecordSubstitution(relative_position_within_hp);
   }
 }
 
@@ -619,7 +615,9 @@ RefPosQueryPosPair MetricsWorker::HandleMatchCigar(Alignment& alignment, s64 ref
       auto& pileup = _pileups.at(pileup_head);
       if (pileup.valid) {
         RecordMatch(pileup, alignment, rpos, query_pos, j);
-        RecordMatchHomopolymerError(pileup, alignment, rpos, query_pos, j);
+        if (pileup.is_part_of_hp) {
+          RecordMatchInHomopolymer(alignment, pileup.reference_context.relative_position_within_hp, rpos, query_pos, j);
+        }
       }
     }
     ++rpos;
@@ -641,32 +639,33 @@ void MetricsWorker::RecordInsertion(Pileup& pileup,
       std::all_of(alignment.qualities.modified_base_types.begin() + query_pos,
                   alignment.qualities.modified_base_types.begin() + query_pos + cigar_len,
                   [this](yc_decode::BaseType base_type) { return base_type >= _options.min_base_type; });
-  if (passes_base_quality_filter && passes_base_type_filter) {
+  const bool passes_modified_quality_filter = passes_base_quality_filter && passes_base_type_filter;
+  if (passes_modified_quality_filter) {
     pileup.error_profile.AddInsertion(inserted_seq, alignment.alignment_metadata);
   }
 }
 
-void MetricsWorker::RecordInsertionHomopolymerError(const Pileup& pileup,
-                                                    Alignment& alignment,
-                                                    const s64 ref_pos,
-                                                    const std::string& inserted_seq,
-                                                    const u32 query_pos,
-                                                    const u32 cigar_len) const {
-  // Handle homopolymer error if the insertion is part of a homopolymer and the user has specified to calculate
-  // homopolymer metrics
-  if (!_options.calculate_hp_metrics || !pileup.is_part_of_hp) {
+void MetricsWorker::RecordInsertionInHomopolymer(Alignment& alignment,
+                                                 const u8 relative_position_within_hp,
+                                                 const s64 ref_pos,
+                                                 const std::string& inserted_seq,
+                                                 const u32 query_pos,
+                                                 const u32 cigar_len) {
+  if (!_options.metric_types.has_accuracy_metrics || !_options.calculate_hp_metrics) {
     return;
   }
-  const u8 relative_position_within_hp = pileup.reference_context.relative_position_within_hp;
-  alignment.hp_error_profile[ref_pos - relative_position_within_hp].AddInsertion(relative_position_within_hp,
-                                                                                 inserted_seq);
-  const u8 min_unmodified_quality = *std::min_element(alignment.qualities.qualities.begin() + query_pos,
-                                                      alignment.qualities.qualities.begin() + query_pos + cigar_len);
-  const yc_decode::BaseType min_unmodified_base_type =
-      *std::min_element(alignment.qualities.base_types.begin() + query_pos,
-                        alignment.qualities.base_types.begin() + query_pos + cigar_len);
-  alignment.hp_error_profile[ref_pos - relative_position_within_hp].UpdateMinQuality(min_unmodified_quality);
-  alignment.hp_error_profile[ref_pos - relative_position_within_hp].UpdateMinBaseType(min_unmodified_base_type);
+  const s64 hp_start = ref_pos - relative_position_within_hp;
+  if (!alignment.read_homopolymers.contains(hp_start) || !alignment.read_homopolymers.at(hp_start).is_spanning) {
+    return;
+  }
+  auto& read_hp_profile = alignment.read_homopolymers.at(hp_start);
+  for (size_t i = query_pos; i < query_pos + cigar_len; ++i) {
+    read_hp_profile.RecordBase(alignment.qualities.qualities[i], alignment.qualities.base_types[i], _options);
+  }
+  read_hp_profile.RecordInsertion(
+      relative_position_within_hp,
+      inserted_seq,
+      _pileups.at(ToUnsigned(hp_start - _current_super_region.start)).reference_context.hp_base);
 }
 
 RefPosQueryPosPair MetricsWorker::HandleInsertionCigar(
@@ -691,15 +690,24 @@ RefPosQueryPosPair MetricsWorker::HandleInsertionCigar(
       auto& pileup = _pileups.at(pileup_head);
       const std::string inserted_seq = io::GetSequence(bam_get_seq(alignment.alignment_ptr), query_pos, cigar_len);
       RecordInsertion(pileup, alignment, inserted_seq, query_pos, cigar_len);
-      RecordInsertionHomopolymerError(pileup, alignment, ref_pos, inserted_seq, query_pos, cigar_len);
+      if (_pileups.at(pileup_head).is_part_of_hp) {
+        RecordInsertionInHomopolymer(alignment,
+                                     pileup.reference_context.relative_position_within_hp,
+                                     ref_pos,
+                                     inserted_seq,
+                                     query_pos,
+                                     cigar_len);
+      }
     }
   }
 
   return {ref_pos, query_pos + cigar_len};
 }
 
-void MetricsWorker::RecordDeletion(
-    Pileup& pileup, const Alignment& alignment, const s64 ref_pos, const u32 query_pos, const u32 cigar_len) {
+void MetricsWorker::RecordDeletion(Pileup& pileup,
+                                   const Alignment& alignment,
+                                   const std::string& deleted_seq,
+                                   const u32 query_pos) const {
   // We only count a deletion if the bases immediately before and after the deletion pass the quality filter
   const u8 left_base_quality =
       query_pos > 0 ? alignment.qualities.modified_qualities.at(query_pos - 1) : _options.min_baseq;
@@ -711,42 +719,43 @@ void MetricsWorker::RecordDeletion(
   const yc_decode::BaseType right_base_type = query_pos < alignment.qualities.modified_base_types.size()
                                                   ? alignment.qualities.modified_base_types.at(query_pos)
                                                   : _options.min_base_type;
-  if (left_base_quality >= _options.min_baseq && right_base_quality >= _options.min_baseq &&
-      left_base_type >= _options.min_base_type && right_base_type >= _options.min_base_type) {
-    const bool deletion_within_range = _ref_seq.has_value() && !_ref_seq->empty() &&
-                                       ref_pos - _current_super_region.start >= 0 &&
-                                       ref_pos - _current_super_region.start + cigar_len < ToSigned(_ref_seq->size());
-    const std::string deleted_seq(deletion_within_range && _ref_seq
-                                      ? _ref_seq->substr(ref_pos - _current_super_region.start, cigar_len)
-                                      : std::string(cigar_len, 'N'));
+  const bool passes_modified_quality_filter =
+      left_base_quality >= _options.min_baseq && right_base_quality >= _options.min_baseq &&
+      left_base_type >= _options.min_base_type && right_base_type >= _options.min_base_type;
+  if (passes_modified_quality_filter) {
     pileup.error_profile.AddDeletion(deleted_seq, alignment.alignment_metadata);
   }
 }
 
-void MetricsWorker::RecordDeletionHomopolymerError(const Pileup& pileup,
-                                                   Alignment& alignment,
-                                                   const s64 ref_pos,
-                                                   const u32 query_pos) {
-  // Handle homopolymer error if the deletion is part of a homopolymer and the user has specified to calculate
-  // homopolymer metrics
-  if (!_options.calculate_hp_metrics || !pileup.is_part_of_hp) {
+void MetricsWorker::RecordDeletionInHomopolymer(Alignment& alignment,
+                                                const u8 relative_position_within_hp,
+                                                const s64 ref_pos,
+                                                const std::string& deleted_seq,
+                                                const u32 query_pos) {
+  if (!_options.metric_types.has_accuracy_metrics || !_options.calculate_hp_metrics) {
     return;
   }
-  const u8 relative_position_within_hp = pileup.reference_context.relative_position_within_hp;
+  const s64 hp_start = ref_pos - relative_position_within_hp;
+  if (!alignment.read_homopolymers.contains(hp_start) || !alignment.read_homopolymers.at(hp_start).is_spanning) {
+    return;
+  }
+  // We only count a deletion if the bases immediately before and after the deletion pass the quality filter.
   const u8 unmodified_left_base_quality =
       query_pos > 0 ? alignment.qualities.qualities.at(query_pos - 1) : _options.min_baseq;
   const u8 unmodified_right_base_quality = query_pos < alignment.qualities.qualities.size()
                                                ? alignment.qualities.qualities.at(query_pos)
                                                : _options.min_baseq;
-  const yc_decode::BaseType& unmodified_left_base_type =
+  const yc_decode::BaseType unmodified_left_base_type =
       query_pos > 0 ? alignment.qualities.base_types.at(query_pos - 1) : _options.min_base_type;
-  const yc_decode::BaseType& unmodified_right_base_type = query_pos < alignment.qualities.base_types.size()
-                                                              ? alignment.qualities.base_types.at(query_pos)
-                                                              : _options.min_base_type;
-  if (unmodified_left_base_quality >= _options.min_baseq && unmodified_right_base_quality >= _options.min_baseq &&
-      unmodified_left_base_type >= _options.min_base_type && unmodified_right_base_type >= _options.min_base_type) {
-    alignment.hp_error_profile[ref_pos - relative_position_within_hp].AddDeletion(relative_position_within_hp);
+  const yc_decode::BaseType unmodified_right_base_type = query_pos < alignment.qualities.base_types.size()
+                                                             ? alignment.qualities.base_types.at(query_pos)
+                                                             : _options.min_base_type;
+  if (unmodified_left_base_quality < _options.min_baseq || unmodified_right_base_quality < _options.min_baseq ||
+      unmodified_left_base_type < _options.min_base_type || unmodified_right_base_type < _options.min_base_type) {
+    return;
   }
+  const char hp_base = _pileups.at(ToUnsigned(hp_start - _current_super_region.start)).reference_context.hp_base;
+  alignment.read_homopolymers.at(hp_start).RecordDeletion(relative_position_within_hp, deleted_seq, hp_base);
 }
 
 RefPosQueryPosPair MetricsWorker::HandleDeletionCigar(Alignment& alignment, s64 ref_pos, u32 query_pos, u32 cigar_len) {
@@ -755,7 +764,7 @@ RefPosQueryPosPair MetricsWorker::HandleDeletionCigar(Alignment& alignment, s64 
     if (ref_pos < _current_super_region.start || ref_pos >= _current_super_region.end) {
       return {ref_pos + cigar_len, query_pos};
     }
-    const size_t pileup_head = ref_pos - _current_super_region.start;
+    const size_t pileup_head = ToUnsigned(ref_pos - _current_super_region.start);
     if (_pileups.at(pileup_head).valid) {
       auto& pileup = _pileups.at(pileup_head);
       // Deleted positions contribute to coverage metrics even when the user has specified to exclude empty positions
@@ -763,38 +772,37 @@ RefPosQueryPosPair MetricsWorker::HandleDeletionCigar(Alignment& alignment, s64 
       // deletion.
       pileup.depth_profile.has_coverage = true;
       if (_options.metric_types.has_accuracy_metrics) {
-        RecordDeletion(pileup, alignment, ref_pos, query_pos, cigar_len);
-        RecordDeletionHomopolymerError(pileup, alignment, ref_pos, query_pos);
+        const bool deletion_within_range =
+            _ref_seq.has_value() && !_ref_seq->empty() && ref_pos - _current_super_region.start >= 0 &&
+            ref_pos - _current_super_region.start + cigar_len <= ToSigned(_ref_seq->size());
+        const std::string deleted_seq(
+            deletion_within_range ? _ref_seq->substr(ToUnsigned(ref_pos - _current_super_region.start), cigar_len)
+                                  : std::string(cigar_len, 'N'));
+        RecordDeletion(pileup, alignment, deleted_seq, query_pos);
+        if (pileup.is_part_of_hp) {
+          RecordDeletionInHomopolymer(
+              alignment, pileup.reference_context.relative_position_within_hp, ref_pos, deleted_seq, query_pos);
+        }
       }
     }
   }
   return {ref_pos + cigar_len, query_pos};
 }
 
-void MetricsWorker::HandleHomopolymerErrors(const Alignment& alignment) {
-  for (const auto& [ref_pos, hp_profile] : alignment.hp_error_profile) {
-    if (hp_profile.valid && ref_pos >= _current_super_region.start && ref_pos < _current_super_region.end) {
-      // Aggregate the homopolymer error profile for this position into the corresponding pileup
-      const size_t pileup_head = ref_pos - _current_super_region.start;
-      auto& pileup = _pileups.at(pileup_head);
-      if (!pileup.is_part_of_hp) {
-        continue;
-      }
-      if (hp_profile.GetMinBaseType() == yc_decode::BaseType::kDiscordant || hp_profile.GetMinQuality() == 0) {
-        ++pileup.hp_error_profile.discordant_reads;
-      }
-      if (hp_profile.GetMinBaseType() < _options.min_base_type || hp_profile.GetMinQuality() < _options.min_baseq ||
-          hp_profile.GetMinQuality() == kHomopolymerUninitializedBaseQuality) {
-        ++pileup.hp_error_profile.low_quality_reads;
-        continue;
-      }
-      const bool all_insertions_homogeneous = hp_profile.AreInsertionsHomogeneous(pileup.reference_context.hp_base);
-      if (!_options.hp_allow_heterogeneous_insertions && !all_insertions_homogeneous) {
-        continue;
-      }
-      ++pileup.hp_error_profile.effective_reads;
-      pileup.hp_error_profile.AddErrorCounts(hp_profile);
+void MetricsWorker::FinalizeHomopolymerErrorCounts(const Alignment& alignment) {
+  for (const auto& [hp_start, read_hp_profile] : alignment.read_homopolymers) {
+    // Skip if this read HP is outside the current super region or if the read
+    // does not fully span the reference homopolymer region.
+    if (hp_start < _current_super_region.start || hp_start >= _current_super_region.end ||
+        !read_hp_profile.is_spanning) {
+      continue;
     }
+    const size_t pileup_head = ToUnsigned(hp_start - _current_super_region.start);
+    auto& pileup = _pileups.at(pileup_head);
+    if (!pileup.is_part_of_hp) {
+      continue;
+    }
+    pileup.hp_profile.AddReadHomopolymerProfile(read_hp_profile, _options.hp_allow_heterogeneous_insertions);
   }
 }
 

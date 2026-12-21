@@ -47,6 +47,8 @@ See [Definitions for duplex reads](docs/appendix.md#definitions-for-duplex-reads
 ### Homopolymer, targeted-enrichment, and label-stratified analysis
 
 Add `--enable-homopolymer-metrics` to `coverage`, `accuracy`, or `all` to compute homopolymer metrics.
+For homopolymer accuracy metrics, `--max-alt-allele-fraction-in-homopolymer` defaults to
+`--max-alt-allele-fraction` when `--min-base-type concordant` is set and to `1.0` otherwise.
 Add `--enable-target-enrichment-metrics` to `coverage`, `read`, or `all` to compute targeted-enrichment summaries from a BED file.
 Add `--stratify-by-label` with a labeled BED file to split outputs by region label in one run.
 See [Labeled BED for `--stratify-by-label`](docs/file-formats.md#labeled-bed-for---stratify-by-label) for the BED schema.

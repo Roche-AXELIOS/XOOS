@@ -62,11 +62,6 @@ void ReplacePopafInfoLine(const io::VcfHeaderPtr& header) {
       {.id = kFieldPopaf, .description = kPopafDesc, .number = io::kNumberOne, .type = io::FieldType::kFloat});
 }
 
-const StrUnorderedMap<u32>& SelectSexPredictionMedianDp(const ChromMedianDepth& chrom_median_dp,
-                                                        const Workflow workflow) {
-  return workflow == Workflow::kTumorNormalWgs ? chrom_median_dp.tumor : chrom_median_dp.normal;
-}
-
 namespace {
 /**
  * Loads a block list from file
@@ -307,10 +302,10 @@ std::tuple<sex_predict::Sex, std::string, std::string, vec<Interval>, vec<Interv
   auto [chr_y_name, chr_y_par] = ExtractSexChromPAR(param.par_bed_y, kDefaultChrYName);
   auto sex = kUnknown;
 
-  // Tumor-normal workflows predict biological sex from the tumor sample; all other workflows use the
-  // normal or single-sample DP values. Prediction depends only on the per-chromosome median DP, the
-  // sex-determination autosome name, and the chrX name; PAR BED files only drive downstream calling.
-  const auto& sex_prediction_median_dp = SelectSexPredictionMedianDp(chr_med_dp, param.workflow);
+  // Sex prediction uses the normal or single-sample DP values for all workflows. It depends only on the
+  // per-chromosome median DP, the sex-determination autosome name, and the chrX name; PAR BED files only drive
+  // downstream calling.
+  const auto& sex_prediction_median_dp = chr_med_dp.normal;
   if (sex_prediction_median_dp.empty()) {
     // Not fatal on its own: median DP is only required when feature normalization is enabled, and
     // `ValidateChromMedianDepthForNormalization` reports that case with an actionable message.
@@ -406,6 +401,7 @@ void FilterVariantsClass::SetWorkflowSpecificContext() {
   using enum Workflow;
   switch (_model_config.workflow) {
     case kGermlineWgs: {
+      _global_ctx.min_qual_af_rescue = _param.min_qual_af_rescue;
       break;
     }
     case kTumorOnlyTe: {
@@ -691,7 +687,7 @@ void FilterVariantsClass::WriteMetrics() const {
   // empty-output path (no variants), metrics are written before the context is set, so the sex is
   // its default of Unknown.
   WriteVcfMetricsFile(metrics_output, metrics, command_line, sample_name, _global_ctx.sex, _param.sample_type);
-  Logging::Info("Wrote QC metrics to {}", metrics_output.string());
+  Logging::Info("Wrote summary metrics to {}", metrics_output.string());
 }
 
 void FilterVariantsClass::ParallelFiltering() {

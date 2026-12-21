@@ -156,6 +156,31 @@ profiles {
                 time   = { 8.h   * task.attempt }
             }
 
+            withName: 'VG_GIRAFFE_GAF' {
+                cpus   = 32
+                memory = { 128.GB * task.attempt }
+                time   = { 16.h * task.attempt }
+            }
+
+            withName: 'VG_SURJECT' {
+                cpus   = 8
+                memory = { 16.GB * task.attempt }
+                time   = { 3.h * task.attempt }
+            }
+
+            withName: 'XOOS_BAM_POST_PROCESS_RECRUIT' {
+                cpus   = 8
+                memory = { 16.GB * task.attempt }
+                time   = { 3.h * task.attempt }
+            }
+
+            withName: 'XOOS_BAM_POST_PROCESS_CALL' {
+                cpus   = 8
+                memory = { 16.GB * task.attempt }
+                time   = { 3.h * task.attempt }
+            }
+
+
             withName: KMC_KMER_COUNT {
                 cpus           = 12
                 memory         = { 24.GB * task.attempt }
@@ -190,6 +215,12 @@ profiles {
                 cpus           = 4
                 memory         = { 16.GB * task.attempt }
                 time           = { 8.h * task.attempt }
+            }
+
+            withName: 'GATK4_MUTECT2_MITOCHONDRIAL' {
+                cpus           = 4
+                memory         = { 16.GB * task.attempt }
+                time           = { 3.h * task.attempt }
             }
 
             withName: RTGTOOLS_FORMAT {
@@ -336,6 +367,22 @@ profiles {
                 cpus           = 32
                 memory         = 96.GB
                 time           = { 2.d * task.attempt }
+                clusterOptions = {
+                    def qos_val = params.getOrDefault('slurm_qos', '') ?:
+                                  ((task.time <= 3.h) ? '3h' :
+                                   (task.time <= 12.h) ? '12h' :
+                                   (task.time <= 1.d) ? '1d' :
+                                   '3d')
+                    def base_opts = "--qos=${qos_val} --gres=<CALLER_GPU_GRES>"
+                    def acct = params.getOrDefault('slurm_account', '')
+                    return acct ? "${base_opts} --account=${acct}" : base_opts
+                }
+            }
+
+            withName: 'PARABRICKS_MUTECTCALLER_MITOCHONDRIAL' {
+                cpus           = 32
+                memory         = 16.GB
+                time           = { 3.h * task.attempt }
                 clusterOptions = {
                     def qos_val = params.getOrDefault('slurm_qos', '') ?:
                                   ((task.time <= 3.h) ? '3h' :

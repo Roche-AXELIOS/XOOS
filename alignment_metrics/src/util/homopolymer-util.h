@@ -15,10 +15,7 @@ namespace xoos::alignment_metrics {
 // Start (0-inclusive) and end (0-inclusive) positions of a homopolymer along with its base
 using Homopolymers = std::vector<std::tuple<u64, u64, char>>;
 
-// A reference homopolymer together with the region labels of the subregion it lies in. Each
-// reference homopolymer is contained within a single subregion, so it carries that subregion's
-// label bit vector directly, which lets metric aggregation route the homopolymer to its per-label
-// containers without re-deriving the labels from position.
+// A reference homopolymer together with the labels that cover its complete span.
 struct ReferenceHomopolymer {
   // 0-inclusive start position
   u64 start;
@@ -26,7 +23,7 @@ struct ReferenceHomopolymer {
   u64 end;
   // homopolymer base
   char base;
-  // label bit vector of the containing subregion (0 in non-stratified mode)
+  // label bit vector covering the complete homopolymer
   u16 labels;
 };
 
@@ -56,20 +53,25 @@ struct ReadQualities {
 };
 
 /**
- * Finds homopolymers of length `min_hp_length` or greater in the given sequence, maximizing the size of each.
- * If the homopolymer lengths are greater than `max_hp_length`, they are not included in the result.
+ * Finds homopolymers in the given sequence, maximizing the size of each, filtering by `min_hp_length` and
+ * `max_hp_length` filter the returned runs by length.
  *
- * The function iterates through the sequence between `alignment_start` and `alignment_end`, tracking starts
- * and ends of homopolymer regions, and adds them to the homopolymers collection. If the current base is the
- * same as the previous one, the end of the homopolymer is extended. If the current base is different from
- * the previous one, the homopolymer is added to the collection if it has a length greater than 1, and the
- * start and end positions are reset.
+ * The function iterates through the sequence, tracking the start and end of each base run.
  */
-Homopolymers FindHomopolymers(std::string_view sequence,
-                              u16 min_hp_length,
-                              u16 max_hp_length,
-                              f64 hp_subsampling_fraction = kDefaultHpSubsamplingFraction,
-                              std::optional<s32> hp_subsampling_seed = std::nullopt);
+Homopolymers FindHomopolymers(std::string_view sequence, u16 min_hp_length, u16 max_hp_length);
+
+/**
+ * Finds homopolymers in the given sequence, maximizing the size of each.
+ *
+ * The function iterates through the sequence, tracking the start and end of each base run.
+ */
+Homopolymers FindHomopolymers(std::string_view sequence);
+
+/**
+ * Finds homopolymers in the given sequence and includes the boundary bases of the sequence
+ * in case the homopolymer extends to the start or end of the sequence.
+ */
+Homopolymers FindHomopolymersAndIncludeBoundaryBases(std::string_view sequence);
 
 /**
  * Finds homopolymers of length `min_hp_length` or greater in the given sequence, maximizing the size of each.
@@ -86,15 +88,13 @@ Homopolymers FindReadHomopolymers(const bam1_t* bam1_ptr,
                                   u16 min_hp_length,
                                   std::optional<u16> max_hp_length = std::nullopt);
 /**
- * Find homopolymers in the given sequence within the super region. Each returned homopolymer carries
- * the label bit vector of the subregion it was found in, for per-label metric routing.
+ * Find homopolymers in the given sequence within the super region. A homopolymer that extends past
+ * a subregion boundary is counted once and carries the labels that cover its complete span.
  */
 std::vector<ReferenceHomopolymer> FindReferenceHomopolymers(std::string_view sequence,
                                                             u16 min_hp_length,
                                                             u16 max_hp_length,
-                                                            const SuperRegion& region,
-                                                            f64 hp_subsampling_fraction = kDefaultHpSubsamplingFraction,
-                                                            std::optional<s32> hp_subsampling_seed = std::nullopt);
+                                                            const SuperRegion& region);
 
 /**
  * Modify the base qualities for homopolymer regions in the read.

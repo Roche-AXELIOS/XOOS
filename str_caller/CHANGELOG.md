@@ -7,6 +7,18 @@ All notable changes to STR Caller will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1]
+
+No changes.
+
+### Known Issues
+
+- FMR1 coverage is insufficient for reliable STR genotyping in AXELIOS 1 sequencer software version 1.0.0 and earlier due to a known issue in the intra-consensus generation step that impacts repeat estimates.
+- STR Caller supports duplex (SBX-D and SBX-FAST) input. For simplex (SBX-S) or
+  unconfirmed-duplex BAMs, the caller logs a warning and writes empty output
+  files.
+- Non-determinism in the BWA alignment of in-repeat reads—where reads consisting entirely of a repeat motif are randomly distributed across genomic regions with long identical repeats, depending on input order or sorting—can skew repeat count estimates for loci like FMR1 when expansions exceed the read length.
+
 ## [1.2.0]
 
 ### Added
@@ -58,5 +70,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support for compressed reference files.
 
 <!-- Version comparison links -->
+[1.2.1]: https://github.com/Roche-AXELIOS/XOOS/compare/1.2.0...1.2.1
 [1.2.0]: https://github.com/Roche-AXELIOS/XOOS/releases/tag/1.2.0
 [1.1.0]: https://github.com/Roche-AXELIOS/XOOS/releases/tag/1.1.0

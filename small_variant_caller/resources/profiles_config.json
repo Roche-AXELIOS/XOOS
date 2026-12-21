@@ -166,6 +166,7 @@
       "normalize_features": "median-dp",
       "decode_yc": "consensus",
       "min_base_type": "simplex",
+      "min_qual_af_rescue": 100.0,
       "germline_model_type_training_defaults": {
         "large": {
           "snv_iterations": 1000,
@@ -322,6 +323,7 @@
       "normalize_features": "median-dp",
       "decode_yc": "none",
       "min_base_type": "simplex",
+      "min_qual_af_rescue": 100.0,
       "germline_model_type_training_defaults": {
         "large": {
           "snv_iterations": 1000,

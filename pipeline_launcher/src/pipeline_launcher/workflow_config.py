@@ -1,9 +1,8 @@
-"""Parse workflow configuration YAML and derive pipeline parameters.
+"""Parse workflow configuration YAML and derive run settings.
 
-Translates a workflow configuration into the CLI arguments that
-pipeline_launcher and xoos-nf-core expect.  The workflow config YAML is
-an alternative to manually specifying --run-type, --file-type,
---samplesheet, etc.
+The workflow config YAML is an alternative to manually specifying
+run-sheet inputs such as run type, file type, and samplesheet. Analysis
+protocol parameters are not translated into pipeline parameters.
 
 Update the mapping tables when new analysis protocols are added.
 """
@@ -192,9 +191,6 @@ _ALIGNMENT_PROTOCOLS = {"BWA-based Alignment", "Giraffe-based Alignment"}
 # is preserved from Sequencing.OutputType.
 _FASTQ_CONVERSION_PROTOCOL = "rdb2fastq"
 
-# Known keys in Analysis.ProtocolParameters that map to Nextflow params.
-_KNOWN_PROTOCOL_PARAM_KEYS = {"alignmentOptions"}
-
 # After rdb2fastq, RDB formats become their FASTQ equivalents.
 # The sequencer only outputs RDB; FASTQ is produced by rdb2fastq.
 _RDB2FASTQ_OUTPUT_TYPE = {
@@ -351,42 +347,6 @@ def generate_samplesheet_csv(config: WorkflowConfig, out_dir: Path) -> Path:
             writer.writerow([s.sample_id, s.index])
     logging.info("Generated samplesheet from workflow config: %s", path)
     return path
-
-
-# ---------------------------------------------------------------------------
-# Derivation: pipeline params from Analysis.ProtocolParameters
-# ---------------------------------------------------------------------------
-
-
-def derive_pipeline_params(config: WorkflowConfig) -> dict[str, str]:
-    """Map ``Analysis.ProtocolParameters`` to Nextflow ``--params``.
-
-    Only emits params that differ from pipeline defaults.
-    """
-    params: dict[str, str] = {}
-    if not config.analysis or not config.analysis.protocol_parameters:
-        return params
-
-    ap = config.analysis.protocol_parameters
-
-    unknown = set(ap) - _KNOWN_PROTOCOL_PARAM_KEYS
-    if unknown:
-        logging.debug(
-            "ProtocolParameters contains unmapped keys: %s. These will be ignored.",
-            sorted(unknown),
-        )
-
-    # alignmentOptions.duplicateMarking
-    dup = (ap.get("alignmentOptions") or {}).get("duplicateMarking")
-    if dup == "Disable":
-        params["dedup_strategy"] = "none"
-
-    # alignmentOptions.penaltyForMismatch (BWA-specific)
-    penalty = (ap.get("alignmentOptions") or {}).get("penaltyForMismatch")
-    if penalty is not None:
-        params["bwa_mismatch_penalty"] = str(penalty)
-
-    return params
 
 
 # ---------------------------------------------------------------------------

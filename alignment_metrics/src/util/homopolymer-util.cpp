@@ -1,8 +1,7 @@
 #include "util/homopolymer-util.h"
 
-#include <chrono>
+#include <limits>
 #include <optional>
-#include <random>
 #include <stdexcept>
 #include <string_view>
 #include <utility>
@@ -23,44 +22,47 @@ namespace xoos::alignment_metrics {
 
 constexpr s32 kNBaseInt = 15;
 
-Homopolymers FindHomopolymers(const std::string_view sequence,
-                              const u16 min_hp_length,
-                              const u16 max_hp_length,
-                              const f64 hp_subsampling_fraction,
-                              const std::optional<s32> hp_subsampling_seed) {
+Homopolymers FindHomopolymers(const std::string_view sequence, const u16 min_hp_length, const u16 max_hp_length) {
   Homopolymers homopolymers;
   u64 hp_start = 0;
-  u64 hp_end = 0;
-
-  const s32 seed = hp_subsampling_seed.value_or(static_cast<s32>(
-      std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count()));
-  std::mt19937 rng(seed);
-  std::uniform_real_distribution dist(0.0, 1.0);
-
-  const u64 alignment_end = sequence.size();
-  // start at position 1
-  for (u64 i = 1; i < alignment_end;) {
-    // if we find a beginning of a homopolymer, then we need to find the end of it
-    // We only support ACTG (no soft-masked bases)
-    if (const char seq_at_i = sequence.at(i); seq_at_i == sequence.at(i - 1) && sequence::IsACGT(seq_at_i)) {
-      // Current base is the same as the previous one; extend the end position of the homopolymer
-      const char current_base = sequence.at(i);
-      while (i < alignment_end && sequence[i] == current_base) {
-        hp_end = i;
-        ++i;
-      }
-      // both are inclusive, so we need to subtract 1
-      if (hp_end - hp_start + 1 >= min_hp_length && hp_end - hp_start + 1 <= max_hp_length) {
-        if (hp_subsampling_fraction < 1.0 && dist(rng) >= hp_subsampling_fraction) {
-          continue;
-        }
-        homopolymers.emplace_back(hp_start, hp_end, current_base);
-      }
-    } else {
-      hp_start = i;
-      hp_end = i;
-      ++i;
+  while (hp_start < sequence.size()) {
+    const char hp_base = sequence.at(hp_start);
+    u64 next_pos = sequence.find_first_not_of(hp_base, hp_start);
+    if (next_pos == std::string_view::npos) {
+      next_pos = sequence.size();
     }
+    const u64 hp_end = next_pos - 1;
+    const u64 hp_length = hp_end - hp_start + 1;
+    if (sequence::IsACGT(hp_base) && hp_length >= min_hp_length && hp_length <= max_hp_length) {
+      homopolymers.emplace_back(hp_start, hp_end, hp_base);
+    }
+    hp_start = next_pos;
+  }
+  return homopolymers;
+}
+
+Homopolymers FindHomopolymers(const std::string_view sequence) {
+  return FindHomopolymers(sequence, kHpMinLength, std::numeric_limits<u16>::max());
+}
+
+Homopolymers FindHomopolymersAndIncludeBoundaryBases(const std::string_view sequence) {
+  if (sequence.empty()) {
+    return {};
+  }
+  Homopolymers homopolymers = FindHomopolymers(sequence);
+  const u64 initial_position = 0;
+  const u64 terminal_position = sequence.size() - 1;
+  if (sequence::IsACGT(sequence.at(initial_position)) &&
+      (homopolymers.empty() || std::get<0>(homopolymers.front()) != initial_position)) {
+    // Add the initial base of the subregion in case it is the continuation of a homopolymer from the previous
+    // subregion.
+    homopolymers.emplace(homopolymers.begin(), initial_position, initial_position, sequence.at(initial_position));
+  }
+  if (sequence::IsACGT(sequence.at(terminal_position)) && terminal_position != initial_position &&
+      (homopolymers.empty() || std::get<1>(homopolymers.back()) != terminal_position)) {
+    // Add the terminal base of the subregion in case it is the start of an HP
+    // that continues into the next subregion across the boundary.
+    homopolymers.emplace_back(terminal_position, terminal_position, sequence.at(terminal_position));
   }
   return homopolymers;
 }
@@ -68,22 +70,68 @@ Homopolymers FindHomopolymers(const std::string_view sequence,
 std::vector<ReferenceHomopolymer> FindReferenceHomopolymers(const std::string_view sequence,
                                                             const u16 min_hp_length,
                                                             const u16 max_hp_length,
-                                                            const SuperRegion& region,
-                                                            const f64 hp_subsampling_fraction,
-                                                            const std::optional<s32> hp_subsampling_seed) {
+                                                            const SuperRegion& region) {
   std::vector<ReferenceHomopolymer> homopolymers;
-  for (const auto& subregion : region.subregions) {
-    const auto subregion_sequence = sequence.substr(static_cast<size_t>(subregion.start - region.start),
-                                                    static_cast<size_t>(subregion.end - subregion.start));
-    const auto subregion_homopolymers = FindHomopolymers(
-        subregion_sequence, min_hp_length, max_hp_length, hp_subsampling_fraction, hp_subsampling_seed);
-    // Each homopolymer lies within this subregion, so it inherits the subregion's label bit vector.
-    for (const auto& [start, end, base] : subregion_homopolymers) {
-      homopolymers.emplace_back(ReferenceHomopolymer{.start = ToUnsigned(subregion.start) + start,
-                                                     .end = ToUnsigned(subregion.start) + end,
-                                                     .base = base,
-                                                     .labels = subregion.labels});
+  constexpr char kHpBaseUninitialized = '\0';
+
+  // Keep track of the start position, end position, base
+  // and labels of the most recently encountered homopolymer
+  // so we can determine if a new homopolymer is the continuation
+  // of the previous one.
+  u64 pending_hp_start = 0;
+  u64 pending_hp_end = 0;
+  char pending_hp_base = kHpBaseUninitialized;
+  u16 pending_hp_labels = 0;
+
+  const u64 region_start = ToUnsigned(region.start);
+  const u64 region_end = ToUnsigned(region.end);
+
+  // Lambda to add the pending homopolymer if it meets the criteria.
+  const auto add_pending_homopolymer = [&]() {
+    // We do not consider homopolymers that starts or ends at a position
+    // not covered by any subregion.
+    const bool starts_outside_subregion = pending_hp_start == region_start
+                                              ? region.start_position_truncates_hp
+                                              : sequence.at(pending_hp_start - region_start - 1) == pending_hp_base;
+    const bool ends_outside_subregion = pending_hp_end + 1 == region_end
+                                            ? region.end_position_truncates_hp
+                                            : sequence.at(pending_hp_end - region_start + 1) == pending_hp_base;
+    const u64 pending_hp_length = pending_hp_end - pending_hp_start + 1;
+    const bool is_valid_length = pending_hp_length >= min_hp_length && pending_hp_length <= max_hp_length;
+    if (pending_hp_labels != 0 && !starts_outside_subregion && !ends_outside_subregion && is_valid_length) {
+      homopolymers.emplace_back(pending_hp_start, pending_hp_end, pending_hp_base, pending_hp_labels);
     }
+  };
+
+  for (const auto& subregion : region.subregions) {
+    const auto subregion_sequence =
+        sequence.substr(ToUnsigned(subregion.start - region.start), ToUnsigned(subregion.end - subregion.start));
+    auto subregion_homopolymers = FindHomopolymersAndIncludeBoundaryBases(subregion_sequence);
+    for (const auto& [hp_start, hp_end, hp_base] : subregion_homopolymers) {
+      const u64 hp_start_abs = ToUnsigned(subregion.start) + hp_start;
+      const u64 hp_end_abs = ToUnsigned(subregion.start) + hp_end;
+      if (pending_hp_base != kHpBaseUninitialized && hp_start_abs == pending_hp_end + 1 && hp_base == pending_hp_base) {
+        // The current homopolymer is a continuation of the pending homopolymer
+        // extend the end position of the pending homopolymer.
+        pending_hp_end = hp_end_abs;
+        // Update the pending homopolymer labels with the intersection
+        // of the current subregion labels.
+        pending_hp_labels &= subregion.labels;
+        continue;
+      }
+      // We either have no pending homopolymer or the current homopolymer is no longer
+      // a continuation of the pending one (either the bases don't match or there is a gap).
+      if (pending_hp_base != kHpBaseUninitialized) {
+        add_pending_homopolymer();
+      }
+      pending_hp_start = hp_start_abs;
+      pending_hp_end = hp_end_abs;
+      pending_hp_base = hp_base;
+      pending_hp_labels = subregion.labels;
+    }
+  }
+  if (pending_hp_base != kHpBaseUninitialized) {
+    add_pending_homopolymer();
   }
   return homopolymers;
 }

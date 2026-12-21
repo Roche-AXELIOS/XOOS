@@ -157,6 +157,7 @@ These filters evaluate individual bases at each alignment position.
 |:----------|:------------|:---------|
 | --min-depth | Minimum depth threshold for positions that contribute to accuracy metrics. | Integer greater than or equal to 0. Default: `10`. |
 | --max-alt-allele-fraction | Threshold used to classify high-alt-fraction observations as likely variant signal instead of sequencing error. | Float from 0 to 1. Default: `0.1`. |
+| --max-alt-allele-fraction-in-homopolymer | Maximum alternate allele fraction for homopolymer accuracy metrics. | Float from 0 to 1. Defaults to `--max-alt-allele-fraction` when `--min-base-type` is `concordant`; otherwise defaults to `1.0`. |
 | --max-cluster-size-bin | Maximum cluster-size bin for `errors_by_cluster_size.tsv`. | Integer greater than 0. Default: `50`. |
 
 ### Read metrics options

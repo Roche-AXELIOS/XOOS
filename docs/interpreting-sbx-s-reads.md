@@ -72,28 +72,32 @@ This is a **partial read** — only the 5′ end was classified.
 
 ## Quality Scores
 
-Quality scores are assigned at two stages of the SBX analysis pipeline:
+Quality scores in the SBX-S workflow come from two distinct sources:
 
-- **Intra-molecular** — quality derived from evidence within a single read. The demux tool assigns these scores during demultiplexing.
-- **Inter-molecular** — quality derived from combining evidence across multiple reads originating from the same molecule. The Read Collapser assigns these scores when it clusters and collapses reads into a consensus.
+- **Per-read base-call quality** — quality assigned to each base by the base caller. Demux preserves these scores by default.
+- **Inter-molecular consensus quality** — quality derived by combining evidence across reads in a cluster. The Read Collapser assigns these scores when it collapses each cluster into a consensus. Positional clustering can combine reads from different original molecules; UMI-based clustering is intended to group reads from the same original molecule.
 
 ### Simplex Quality Scores
 
-By default, the demux tool assigns a single fixed quality score to every base in a simplex read:
+Demux preserves the base caller's per-base quality scores for simplex reads by default.
+For RDB input, packed `molecular_traces_qscores` are decoded to these Phred+33 quality characters:
 
 | Quality character | Phred score | Meaning |
 |:-----------------:|:-----------:|---------|
-| `7` | Q22 | Fixed simplex quality — single-strand evidence only |
-
-This fixed score reflects that simplex reads represent a single pass of a single strand, with no intramolecular consensus to boost confidence.
+| `)` | Q8 | Base-call quality |
+| `.` | Q13 | Base-call quality |
+| `/` | Q14 | Base-call quality |
+| `6` | Q21 | Base-call quality |
 
 {% hint style="info" %}
-To preserve the original per-base quality scores from the base caller instead of the fixed override, use the `--suppress-simplex-qual-override` flag.
+To replace the original qualities with a fixed quality, use `--override-simplex-quality`.
+The fixed character defaults to `7` (Q22).
+To configure it with `--quality-score-overrides`, provide a four-character Phred+33 string in simplex, concordant, discordant, and ambiguous order; the simplex character is first.
 {% endhint %}
 
 ### Inter-Molecular Consensus Quality Scores
 
-When simplex reads are processed through the Read Collapser's consensus calling pipeline, multiple reads originating from the same molecule are clustered and collapsed into a single consensus sequence. This step produces new quality scores that reflect the combined evidence from all reads in the cluster.
+When simplex reads are processed through the Read Collapser's consensus calling pipeline, multiple reads are clustered and collapsed into a single consensus sequence. This step produces new quality scores that reflect the combined evidence from all reads in the cluster.
 
 #### Quality score models
 

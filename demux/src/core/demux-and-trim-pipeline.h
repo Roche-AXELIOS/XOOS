@@ -90,10 +90,11 @@ struct DemuxAndTrimParam {
   bool output_failed_reads{false};
   /// @brief When true, override base quality scores for simplex adapter reads with the configured simplex score
   bool override_simplex_qual_score{false};
-  /// @brief Minimum score needed for a valid match log odds 30 is 1/(2^30) = 1/(1024^3) is roughly equal to 1/(10^9)
-  // that is we have 1 in a billion chance of a false positive per site (assuming our scoring scheme reflects reality)
-  // This a match is counts as 2 so this is a minimum of 15 exact base matches
-  s32 min_score{30};
+  /// @brief Minimum score needed for a valid match using our log-odds based scoring system.
+  // Each match contributes a score of 2 so 29 means at least 15 bases must match without errors.
+  // Assuming our error scores are calibrated correctly to our data this also means score of 29 means have a 1 in 2^29
+  // chance of a random match, which is about 1 in 500 million.
+  s32 min_score{29};
 
   // Control parameters not directly exposed to users, useful because this struct remains const throughout runtime
   /// @brief If true, the data will be processed as methylation data

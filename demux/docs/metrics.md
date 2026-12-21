@@ -47,6 +47,8 @@ also `NA` when the denominator is zero.
 | full_simplex_reads | Number of passing reads with a landmark (SID or UMI) detected on both ends | total_reads | counted for `passing_reads` only |
 | partial_simplex_reads | Number of passing reads missing a landmark on at least one end | total_reads | counted for `passing_reads` only |
 | both_sid_detected_reads | Number of reads with SID detected on both ends | total_reads | `sid_concordant_reads + sid_discordant_reads` |
+| 5p_sid_pair_override | Number of reads where the selected pair uses a different 5′ SID than the independently best valid 5′ candidate | both_sid_detected_reads | |
+| 3p_sid_pair_override | Number of reads where the selected pair uses a different 3′ SID than the independently best valid 3′ candidate | both_sid_detected_reads | |
 | sid_concordant_reads | Number of reads with SIDs detected on both ends and in agreement | both_sid_detected_reads | |
 | sid_discordant_reads | Number of reads with SIDs detected on both ends but in disagreement | both_sid_detected_reads | |
 | perfect_index_reads | Number of reads with concordant, perfect (zero edit distance) SID matches on both ends | both_sid_detected_reads | |

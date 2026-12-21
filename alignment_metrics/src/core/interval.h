@@ -5,6 +5,8 @@
 
 #include <xoos/types/int.h>
 
+#include "core/region-labels-set.h"
+
 namespace xoos::alignment_metrics {
 
 /**
@@ -18,10 +20,10 @@ struct Interval {
   // 0-based, exclusive end position of the genomic interval
   s64 end;
   // Bit vector of region labels this interval belongs to (one bit per label; see RegionLabelsSet).
-  // A value of 0 means the interval is unlabeled (non-stratified mode). Ordering and equality below
-  // deliberately ignore this field so that adding labels does not perturb the sorting and
+  // Non-stratified regions use `kDefaultRegionLabel`.
+  // Ordering and equality below deliberately ignore this field so that adding labels does not perturb the sorting and
   // binary-search invariants that downstream code (e.g. RegionLookupTable) relies on.
-  u16 labels{0};
+  u16 labels{kDefaultRegionLabel};
 
   Interval(const s64 in_start, const s64 in_end) : start(in_start), end(in_end) {
   }

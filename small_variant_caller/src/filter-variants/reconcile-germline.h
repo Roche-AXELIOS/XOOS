@@ -5,6 +5,7 @@
 #include <string>
 
 #include <xoos/io/vcf/vcf-record.h>
+#include <xoos/types/float.h>
 #include <xoos/types/fs.h>
 #include <xoos/types/int.h>
 #include <xoos/yc-decode/yc-decoder.h>
@@ -104,6 +105,8 @@ void FailRecord(const io::VcfRecordPtr& record, const std::string& fail_id, cons
  *                   and include updated genotype fields, filter status, and format fields.
  * @param ml_genotypes Vector of genotype predicted for each input record. Must match `vids` size.
  * @param field_metadata INFO and FORMAT field metadata for the output VCF records
+ * @param min_qual_af_rescue Optional minimum model variant quality for AF-based rescue. A nullopt value disables the
+ *        single-record, GT=0/0, and multi-record AF rescue paths.
  *
  * @param span_deletion_fields Output snapshot of the per-allele (Number=R/A) FORMAT field values of the spanning
  *         deletion whose REF allele determines the returned max reference position. Carried to downstream positions so
@@ -117,10 +120,11 @@ void FailRecord(const io::VcfRecordPtr& record, const std::string& fail_id, cons
  * @details Genotype Assignment Logic:
  * - CASE 1: Single variant
  *   - GT=1/2 or GT=1/1 + wildcard: Creates multi-allelic record with GT=1/2
- *   - GT=1/2 alone: Uses afq_gt to rescue (assign afq_gt genotype) or fail with "multiallele_partner" if afq_gt is 0/0
- *     or 1/2
+ *   - GT=1/2 alone: Uses afq_gt to rescue only when the configured QUAL threshold is met; otherwise fails with
+ *     "multiallele_partner". It also fails when afq_gt is 0/0 or 1/2.
  *   - GT=0/1, GT=1/1: Direct assignment
- *   - GT=0/0: Fails with "false_positive" filter
+ *   - GT=0/0: AF rescue is applied when the configured QUAL threshold is met; otherwise the record fails with the
+ *     "false_positive" filter
  *
  * - CASE 2: Two passing variants, both GT=1/2
  *   - Creates multi-allelic record (shorter ALT for allele 1, longer ALT for allele 2)
@@ -149,7 +153,8 @@ void FailRecord(const io::VcfRecordPtr& record, const std::string& fail_id, cons
  * - PASS: Valid genotypes (GT=0/1, GT=1/1, GT=1/2)
  * - FAIL: Invalid genotypes with specific failure reasons:
  *   - false_positive: GT=0/0 (classified as noise)
- *   - multiallele_partner: GT=1/2 without valid partner and afq_gt is 0/0 or 1/2
+ *   - multiallele_partner: GT=1/2 without valid partner when AF rescue is below the QUAL threshold or disabled, or
+ *     when afq_gt is 0/0 or 1/2
  *   - multiallele_conflict: Valid genotype but conflicts with position consensus
  *   - multiallele_format: Cannot format multi-allelic REF/ALT sequences
  *
@@ -171,7 +176,8 @@ std::optional<s64> ReconcileGermlineDiploidRecords(const vec<VariantId>& vids,
                                                    const vec<PredictionScore>& ml_genotypes,
                                                    vec<io::VcfRecordPtr>& out_records,
                                                    const VcfFieldMetadata& field_metadata,
-                                                   PerAlleleFieldSnapshot& span_deletion_fields);
+                                                   PerAlleleFieldSnapshot& span_deletion_fields,
+                                                   const std::optional<f32>& min_qual_af_rescue);
 
 /**
  * @brief Reconcile one or more ML-predicted genotypes of variant records at a single haploid chromosomal position for
@@ -222,6 +228,8 @@ void ReconcileGermlineHaploidRecords(const vec<VariantId>& vids,
  * downstream positions.
  * @param info_metadata Vector of INFO field metadata for the output VCF records
  * @param fmt_metadata Vector of FORMAT field metadata for the output VCF records
+ * @param min_qual_af_rescue Optional minimum model variant quality for AF-based rescue. A nullopt value disables the
+ *        AF rescue path.
  *
  * @note This function is designed to be called directly by ReconcileGermlineDiploidRecords when there is only one
  * variant at the position.
@@ -233,7 +241,8 @@ void ReconcileGermlineDiploidSingleRecord(const vec<VariantId>& vids,
                                           vec<io::VcfRecordPtr>& out_records,
                                           std::optional<s64>& gt12_01_max_ref_pos,
                                           const vec<io::InfoFieldMetadata>& info_metadata,
-                                          const vec<io::FormatFieldMetadata>& fmt_metadata);
+                                          const vec<io::FormatFieldMetadata>& fmt_metadata,
+                                          const std::optional<f32>& min_qual_af_rescue);
 
 /**
  * @brief Reconcile two passing GT=1/2 records at a diploid chromosomal position for the germline workflow.
@@ -340,6 +349,7 @@ void ReconcileGermlineDiploidTwoPassingMix(const vec<VariantId>& vids,
  * downstream positions.
  * @param info_metadata Vector of INFO field metadata for the output VCF records.
  * @param fmt_metadata Vector of FORMAT field metadata for the output VCF records.
+ * @param min_qual_af_rescue Optional minimum model variant quality for AF-based rescue.
  *
  * @return True if a rescue was applied (records were appended to out_records), false if no rescue was possible and the
  * caller should fail all records.
@@ -350,6 +360,7 @@ bool ReconcileGermlineDiploidAfqGtRescue(const vec<VariantId>& vids,
                                          vec<io::VcfRecordPtr>& out_records,
                                          std::optional<s64>& gt12_01_max_ref_pos,
                                          const vec<io::InfoFieldMetadata>& info_metadata,
-                                         const vec<io::FormatFieldMetadata>& fmt_metadata);
+                                         const vec<io::FormatFieldMetadata>& fmt_metadata,
+                                         const std::optional<f32>& min_qual_af_rescue);
 
 }  // namespace xoos::svc

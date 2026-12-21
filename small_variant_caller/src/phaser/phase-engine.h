@@ -81,6 +81,17 @@ PhasingResult PhaseVariantPair(const io::AlignmentReader& bam_handle,
                                const PhasingThresholds& thresholds);
 
 /**
+ * @brief Perform read-based phasing using all supplied alignment readers.
+ *
+ * Reads from every BAM are considered when accumulating evidence for the pair.
+ */
+PhasingResult PhaseVariantPair(const vec<io::AlignmentReader>& bam_handles,
+                               const std::string& tumor_rg,
+                               const Variant& var_a,
+                               const Variant& var_b,
+                               const PhasingThresholds& thresholds);
+
+/**
  * @brief Run single-threaded phasing on all candidate groups.
  * @param bam_path Indexed BAM containing tumor reads.
  * @param tumor_rg Tumor read-group identifier whose reads should be counted.
@@ -96,6 +107,16 @@ vec<PhaseBlock> RunPhasing(const fs::path& bam_path,
                            const Params& params);
 
 /**
+ * @brief Run single-threaded phasing using all supplied BAMs.
+ * @param bam_paths Indexed BAMs containing tumor reads; evidence is combined across files.
+ */
+vec<PhaseBlock> RunPhasing(const vec<fs::path>& bam_paths,
+                           const std::string& tumor_rg,
+                           const vec<Variant>& variants,
+                           const vec<PhaseGroup>& groups,
+                           const Params& params);
+
+/**
  * @brief Run phasing on candidate groups using multiple worker threads.
  * @param bam_path Indexed BAM containing tumor reads.
  * @param tumor_rg Tumor read-group identifier whose reads should be counted.
@@ -105,6 +126,16 @@ vec<PhaseBlock> RunPhasing(const fs::path& bam_path,
  * @return Connected phase blocks derived from the pairwise results.
  */
 vec<PhaseBlock> RunPhasingParallel(const fs::path& bam_path,
+                                   const std::string& tumor_rg,
+                                   const vec<Variant>& variants,
+                                   const vec<PhaseGroup>& groups,
+                                   const Params& params);
+
+/**
+ * @brief Run parallel phasing using all supplied BAMs.
+ * @param bam_paths Indexed BAMs containing tumor reads; evidence is combined across files.
+ */
+vec<PhaseBlock> RunPhasingParallel(const vec<fs::path>& bam_paths,
                                    const std::string& tumor_rg,
                                    const vec<Variant>& variants,
                                    const vec<PhaseGroup>& groups,

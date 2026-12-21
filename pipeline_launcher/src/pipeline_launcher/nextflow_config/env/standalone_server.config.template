@@ -94,6 +94,12 @@ profiles {
                 time   = { 8.h  * task.attempt }
             }
 
+            withName: 'GATK4_MUTECT2_MITOCHONDRIAL' {
+                cpus   = 4
+                memory = { 16.GB * task.attempt }
+                time   = { 3.h  * task.attempt }
+            }
+
             withName: XOOS_DEMUX {
                 cpus          = { <DEMUX_CPUS> }
                 memory        = { <DEMUX_MEMORY>.GB  * task.attempt }
@@ -128,6 +134,12 @@ profiles {
                 cpus   = { task.accelerator.request * <PB_MUTECT_CPUS_PER_GPU> }
                 memory = { <PB_MUTECT_MEMORY>.GB * task.attempt }
                 time   = { 8.h    * task.attempt }
+            }
+
+            withName: 'PARABRICKS_MUTECTCALLER_MITOCHONDRIAL' {
+                cpus   = 32
+                memory = 16.GB
+                time   = { 3.h * task.attempt }
             }
 
             withName: XOOS_SMALL_VARIANT_CALLER_FILTER_VARIANTS_GERMLINE_WGS {
@@ -236,6 +248,31 @@ profiles {
                 memory = { 16.GB  * task.attempt }
                 time   = { 8.h   * task.attempt }
             }
+
+            withName: 'VG_GIRAFFE_GAF' {
+                cpus   = 32
+                memory = { 128.GB * task.attempt }
+                time   = { 16.h * task.attempt }
+            }
+
+            withName: 'VG_SURJECT' {
+                cpus   = 8
+                memory = { 16.GB * task.attempt }
+                time   = { 3.h * task.attempt }
+            }
+
+            withName: 'XOOS_BAM_POST_PROCESS_RECRUIT' {
+                cpus   = 8
+                memory = { 16.GB * task.attempt }
+                time   = { 3.h * task.attempt }
+            }
+
+            withName: 'XOOS_BAM_POST_PROCESS_CALL' {
+                cpus   = 8
+                memory = { 16.GB * task.attempt }
+                time   = { 3.h * task.attempt }
+            }
+
 
             withName: MINIMAP2_ALIGN {
                 accelerator  = <NUM_GPUS>

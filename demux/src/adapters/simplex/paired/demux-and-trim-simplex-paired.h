@@ -15,30 +15,28 @@ namespace xoos::demux {
  *
  * Identifies barcode SIDs at both ends using LUT seed matching followed by DFA-based extension
  * through the adjacent fixed adapter regions. Each candidate receives an alignment-like
- * log-likelihood score, and concordant observations of the same SID can contribute combined
- * evidence to the final decision and insert boundaries.
+ * log-likelihood score, and concordant observations of the same SID jointly determine the insert
+ * boundaries after both ends pass their own acceptance thresholds.
  *
  * Paired matching retains the best 5' candidate for every SID so a later 3' observation can form
  * a concordant pair even when that SID was not the globally best 5' candidate. A pair is evaluated
- * with combined 5'/3' evidence against one joint random-match threshold. The two matchers must have
- * the same SID length and maximum edit distance.
+ * with independent 5'/3' evidence. A concordant pair is accepted only when each end clears its own
+ * search-space-adjusted threshold; the two end scores are used only to rank otherwise valid pairs.
  */
 class DemuxAndTrimSimplexPaired final : public DemuxAndTrimSimplex {
  public:
   /**
    * @brief Constructs the paired simplex demultiplexing and trimming engine.
    *
-   * Initializes the shared SID matchers, fixed-region DFA classifiers, anchor Bitap searchers, and
-   * the joint random-match correction used for paired scoring. The SID pools must use compatible
-   * lengths and edit-distance ranges because candidates are joined by one barcode identity and
-   * evaluated against one combined threshold.
+   * Initializes the shared SID matchers, fixed-region DFA classifiers, and anchor Bitap searchers.
+   * Each SID end retains its own search-space model and acceptance threshold.
    *
    * @param param Runtime demultiplexing and trimming parameters, including score and read-length
    *   limits.
    * @param components Adapter components in molecule read order: anchor, SID, stem, stem, SID,
    *   anchor. Components are addressed by position in the shared simplex constructor.
-   * @throws error::Error If the component layout or SID bounds are invalid, the two SID matchers
-   *   have incompatible k-mer ranges, or the minimum read length cannot reach the joint threshold.
+   * @throws error::Error If the component layout or SID bounds are invalid, or if the minimum read
+   *   length cannot reach an independent threshold.
    */
   DemuxAndTrimSimplexPaired(const DemuxAndTrimParam& param, const vec<AdapterComponent>& components);
 
@@ -46,9 +44,9 @@ class DemuxAndTrimSimplexPaired final : public DemuxAndTrimSimplex {
    * @brief Finds the best concordant pair or falls back to the strongest accepted single end.
    *
    * Searches for 5' and 3' SID seeds, extends each seed through its flanking fixed regions, and
-   * scores the resulting candidates by log likelihood. Same-SID candidates are tested using their
-   * combined score. If no concordant pair outranks the singleton evidence, the strongest accepted
-   * single end determines the SID and the available trim boundary. Results are written to
+   * scores the resulting candidates by log likelihood. Same-SID candidates must clear both
+   * independent end thresholds. If no concordant pair is accepted, the strongest accepted single
+   * end determines the SID and the available trim boundary. Results are written to
    * `record.trim_info_simplex`.
    *
    * @param record Read record to demultiplex and trim; its simplex trim information is updated.
@@ -82,24 +80,19 @@ class DemuxAndTrimSimplexPaired final : public DemuxAndTrimSimplex {
   /**
    * @brief Output of the 3' search and pairing stage.
    *
-   * The best unpaired 3' observation is retained for singleton reconstruction. The best pair score
-   * tracks whether the TrimInfoSimplex populated during pairing outranks both singleton choices.
+   * The best unpaired 3' observation is retained for singleton reconstruction. The best pair
+   * retains both observations so the caller can compare the pair against both singleton choices.
    */
   struct PairedSearch3pResult {
     /** @brief Highest-scoring 3' candidate that had no concordant 5' SID candidate. */
     std::optional<ScoredMatch> best_unpaired;
-    /** @brief Highest combined score among accepted concordant pairs. */
+    /** @brief Highest-scoring valid 5' candidate from the selected concordant pair. */
+    std::optional<ScoredMatch> best_pair_5p;
+    /** @brief Highest-scoring valid 3' candidate from the selected concordant pair. */
+    std::optional<ScoredMatch> best_pair_3p;
+    /** @brief Highest combined score among pairs whose two ends independently pass. */
     s32 best_pair_score{std::numeric_limits<s32>::min()};
   };
-
-  /**
-   * @brief Joint search-space model covering the paired 5' and 3' search opportunities.
-   *
-   * The expected random hit count has the form `linear * read_length + constant`, with both SID
-   * LUTs contributing to the coefficients. Its length-dependent penalty is added once to the base
-   * threshold used for combined pair scores and paired-mode singleton fallback.
-   */
-  const sid_scoring::SidScoring::SearchSpaceCoefficients _paired_search_space_coefficients;
 
   /**
    * @brief Searches the 5' side and collects the candidates needed for later pairing.
@@ -120,41 +113,37 @@ class DemuxAndTrimSimplexPaired final : public DemuxAndTrimSimplex {
    * @brief Searches the 3' region and pairs each candidate with the same SID retained at 5'.
    *
    * Each valid 3' candidate is looked up by barcode ID in the 5' candidate table. A concordant pair
-   * must clear the joint threshold and leave an ordered, nonempty insert. The best accepted pair is
-   * written directly into @p result, while the strongest 3' candidate without a 5' partner is
-   * retained for singleton comparison.
+   * must clear both independent thresholds and leave an ordered, nonempty insert. The strongest
+   * pair is retained for comparison against the singleton candidates, while the strongest 3'
+   * candidate is retained for singleton reconstruction.
    *
    * @param record Read being processed.
    * @param bounds Read-level geometry and score thresholds prepared by the base class.
    * @param search_limit Exclusive lower coordinate for 3' SID seed discovery.
-   * @param min_pair_score Minimum combined score required to accept a concordant pair.
    * @param candidates_5p Per-SID candidates produced by FindPaired5pCandidates.
-   * @param result Output trim information updated whenever a stronger accepted pair is found.
-   * @return The strongest unpaired 3' candidate and the best accepted pair score.
+   * @return The strongest singleton 3' candidate and the best accepted pair.
    */
   PairedSearch3pResult FindPaired3pCandidate(const FixedReadRecord& record,
                                              const SearchBounds& bounds,
                                              s32 search_limit,
-                                             s32 min_pair_score,
-                                             const Candidates5p& candidates_5p,
-                                             TrimInfoSimplex& result) const;
+                                             const Candidates5p& candidates_5p) const;
 
   /**
    * @brief Reconstructs a partial read when no concordant pair wins.
    *
-   * Both singleton candidates are tested against the paired-mode threshold. Their per-end SID,
-   * edit-distance, and score fields remain available in the result, and the stronger accepted end
-   * supplies the sample SID and its corresponding insert boundary.
+   * Both singleton candidates are tested against their own independent threshold. Their per-end
+   * SID, edit-distance, and score fields remain available in the result, and the stronger accepted
+   * end supplies the sample SID and its corresponding insert boundary.
    *
    * @param bounds Read-level geometry used to compute the adjusted singleton threshold.
    * @param best_5p Strongest valid 5' candidate found during the first search stage.
    * @param best_3p Strongest valid 3' candidate without a concordant 5' partner.
    * @param result Output trim information populated with the accepted singleton evidence.
    */
-  void ReconstructPairedPartial(const SearchBounds& bounds,
-                                const std::optional<ScoredMatch>& best_5p,
-                                const std::optional<ScoredMatch>& best_3p,
-                                TrimInfoSimplex& result) const;
+  static void ReconstructPairedPartial(const SearchBounds& bounds,
+                                       const std::optional<ScoredMatch>& best_5p,
+                                       const std::optional<ScoredMatch>& best_3p,
+                                       TrimInfoSimplex& result);
 };
 
 }  // namespace xoos::demux

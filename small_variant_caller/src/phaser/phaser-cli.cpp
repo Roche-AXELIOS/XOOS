@@ -27,7 +27,7 @@ constexpr auto* kDefaultPhasedVcfOutput = "output.phased.vcf.gz";
 
 void AddCommonOptions(CLI::App* const sub, const PhaserParamPtr& params, const bool require_tumor_sample_name) {
   auto* const bam_opt =
-      sub->add_option(cli_opt_name::kBamInput, params->bam_path, "Path to Mutect2 bamout BAM file")->required();
+      sub->add_option(cli_opt_name::kBamInput, params->bam_files, "Path(s) to Mutect2 bamout BAM file(s)")->required();
   bam_opt->check(cli::IndexedBamFileValidator());
 
   auto* const vcf_opt =
@@ -40,11 +40,10 @@ void AddCommonOptions(CLI::App* const sub, const PhaserParamPtr& params, const b
                   "Output VCF filename, relative to --output-dir (default: output.phased.vcf.gz)")
       ->default_val(kDefaultPhasedVcfOutput);
 
-  auto* const ref_opt = sub->add_option(
-      cli_opt_name::kGenome,
-      params->ref_path,
-      "Optional reference FASTA used as the backbone when merging phased variants; the input BAM is used as a "
-      "fallback");
+  auto* const ref_opt = sub->add_option(cli_opt_name::kGenome,
+                                        params->ref_path,
+                                        "Indexed reference FASTA used as the backbone when merging phased variants")
+                            ->required();
   ref_opt->check(cli::IndexedFastaFileValidator());
 
   if (require_tumor_sample_name) {
@@ -124,6 +123,20 @@ void PreCallback(const CLI::App* const app, const PhaserParamPtr& params) {
   }
   if (params->keep_components && !(params->merge_mnv || params->merge_complex)) {
     throw CLI::ValidationError(cli_opt_name::kKeepComponents, "requires --merge-mnv or --merge-complex to be enabled");
+  }
+  // Keep the legacy singular field populated for callers that use Params directly.
+  if (!params->bam_files.empty()) {
+    for (size_t i = 0; i < params->bam_files.size(); ++i) {
+      for (size_t j = 0; j < i; ++j) {
+        if (fs::equivalent(params->bam_files[i], params->bam_files[j])) {
+          throw CLI::ValidationError(cli_opt_name::kBamInput,
+                                     fmt::format("BAM input '{}' refers to the same file as '{}'",
+                                                 params->bam_files[i].string(),
+                                                 params->bam_files[j].string()));
+        }
+      }
+    }
+    params->bam_path = params->bam_files.front();
   }
   params->command_line = cli::GetCommandLineInfo(app);
 }

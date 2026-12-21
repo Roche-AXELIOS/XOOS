@@ -53,6 +53,8 @@ constexpr u32 kDuplexReadFamilySize{2};
 
 // Family size for simplex reads. By definition, a simplex read is a single read, hence the family size is 1.
 constexpr u32 kSimplexReadFamilySize{1};
+// Minimum model-derived QUAL for AF-based rescue in germline-WGS filtering.
+constexpr f32 kGermlineWgsMinQualAfRescue{100.0F};
 
 /**
  * @brief Prepend the tumor sample prefix to a feature name.
@@ -436,6 +438,7 @@ struct SVCConfig {
   f32 hotspot_min_ml_score{};
   f32 snv_min_ml_score{};
   f32 indel_min_ml_score{};
+  f32 min_qual_af_rescue{kGermlineWgsMinQualAfRescue};
   u32 min_tumor_support{};
   u32 max_normal_support{};
   // Minimum alt support for a single-sample variant to be eligible for training/filtering (tumor-only-wgs).
@@ -589,6 +592,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SVCConfig,
                                                 phased,
                                                 snv_min_ml_score,
                                                 indel_min_ml_score,
+                                                min_qual_af_rescue,
                                                 min_tumor_support,
                                                 max_normal_support,
                                                 min_support,

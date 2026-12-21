@@ -16,7 +16,7 @@ using RegionsByChromosome = StrMap<vec<Interval>>;
 
 /**
  * Read regions from a BED file, skipping contigs not present in the BAM file header if a BAM file is provided.
- * Extra BED columns are ignored; the returned intervals are unlabeled (labels == 0).
+ * Extra BED columns are ignored.
  */
 RegionsByChromosome GetRegionsFromBed(const fs::path& bed_filename, const fs::path& bam_filename);
 
@@ -27,7 +27,7 @@ RegionsByChromosome GetRegionsFromBed(const fs::path& bed_filename, const fs::pa
  * When `stratify_by_label` is true, every region must have a non-empty 4th column; each label in it is
  * registered in `registry` and its bit is set in the interval's `labels` bit vector. When
  * `stratify_by_label` is false, extra columns are ignored and `registry` is left untouched (all returned
- * intervals are unlabeled).
+ * intervals use the default non-stratified label).
  *
  * Contigs not present in the BAM header are skipped with a warning.
  *

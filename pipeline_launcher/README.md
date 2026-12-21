@@ -164,7 +164,7 @@ For cloud runs, the CSV is uploaded to the stage directory in cloud storage.
 
 #### Execution environments
 
-The `--env` flag selects an environment config JSON that determines the execution backend:
+The `--env` flag selects an environment config YAML that determines the execution backend:
 
 | Environment type | Description                                        |
 |:-----------------|:---------------------------------------------------|
@@ -179,8 +179,8 @@ Pass the path to your environment config file via `--env`:
 xoos run --env /path/to/my-cluster.yaml ...
 ```
 
-See [Environment Configuration](#environment-configuration) for how to author one,
-starting from the bundled `*.config.template` files.
+See [Environment Configuration](#environment-configuration) for how to author one
+using the bundled YAML and Nextflow config templates.
 
 #### Pipeline configuration
 
@@ -264,7 +264,7 @@ Partitions files by size across N concurrent rclone processes for higher through
 
 ## Environment Configuration
 
-Environment configs are JSON files that describe how to execute a pipeline on a particular infrastructure. The `executor` field determines the backend.
+Environment configs are YAML files that describe how to execute a pipeline on a particular infrastructure. The `executor` field determines the backend.
 
 ### Config templates
 
@@ -279,10 +279,12 @@ replace the `<PLACEHOLDER>` values, and reference it from your environment confi
 | `aws_batch.config.template`       | aws_batch | AWS Batch                                    |
 | `gcp_batch.config.template`       | gcp_batch | GCP Batch                                    |
 
-Each backend also ships a matching environment config template under `env/`,
-one per `*.config.template`. Copy it to `env/<name>.yaml`, replace the
-`<PLACEHOLDER>` values (each field is documented inline), drop the `.template`
-suffix, and select it with `--env <name>`.
+Each backend also ships a matching launcher environment YAML template under
+`env/`. Copy it to a user-owned path ending in `.yaml`, replace the
+`<PLACEHOLDER>` values, and set `config_files` to the path of your customized
+Nextflow config. Pass the YAML path with `--env /path/to/<name>.yaml`; do not
+edit the installed package files. Relative config paths are resolved from the
+launcher invocation directory.
 
 | Env template                        | Executor  | Pairs with                          |
 |:------------------------------------|:----------|:------------------------------------|
@@ -384,7 +386,7 @@ Parameters in **bold** are required.
 
 | Parameter                    | Description                                                                                                                      | Value(s)                                                                                |
 |:-----------------------------|:---------------------------------------------------------------------------------------------------------------------------------|:----------------------------------------------------------------------------------------|
-| **--env**                    | Environment name or path to an env config JSON. Looked up as `env/{name}.json` in the package; falls back to a direct file path. | String or file path                                                                     |
+| **--env**                    | Environment name or path to an env config YAML. Looked up as `env/{name}.yaml` in the package; falls back to a direct file path. | String or file path                                                                     |
 | **--pipeline-script**        | Path or cloud URI to the Nextflow pipeline script (`.nf`). Cloud executors download the parent directory at runtime.             | File path or cloud URI (s3://, gs://)                                                   |
 | **--resources-base**         | Path or cloud URI to the resources directory. Must contain a `resources.config` file.                                            | File path or cloud URI (s3://, gs://)                                                   |
 | **--analysis-dir**           | Root directory or cloud URI for all pipeline artifacts (stage scripts, Nextflow state, work directory, and logs). `--outdir` defaults to `{analysis-dir}/output` when not provided. | File path or cloud URI (s3://, gs://)                             |

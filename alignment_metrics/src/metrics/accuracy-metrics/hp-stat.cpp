@@ -177,24 +177,6 @@ HpStats& HpStats::operator+=(const HpStats& other) {
       this_hp_error.count_indel += hp_error.count_indel;
       this_hp_error.count_sub += hp_error.count_sub;
       this_hp_error.hp_count += hp_error.hp_count;
-
-      // We merge the position-based error count vectors for insertions, deletions, and substitutions
-      for (size_t i = 0; i < hp_error.insertion_by_position.size() && i < this_hp_error.insertion_by_position.size();
-           ++i) {
-        this_hp_error.insertion_by_position[i] += hp_error.insertion_by_position[i];
-      }
-      for (size_t i = 0; i < hp_error.deletion_by_position.size() && i < this_hp_error.deletion_by_position.size();
-           ++i) {
-        this_hp_error.deletion_by_position[i] += hp_error.deletion_by_position[i];
-      }
-      for (size_t i = 0;
-           i < hp_error.substitution_by_position.size() && i < this_hp_error.substitution_by_position.size();
-           ++i) {
-        this_hp_error.substitution_by_position[i] += hp_error.substitution_by_position[i];
-      }
-      for (size_t i = 0; i < hp_error.indel_by_position.size() && i < this_hp_error.indel_by_position.size(); ++i) {
-        this_hp_error.indel_by_position[i] += hp_error.indel_by_position[i];
-      }
     }
   }
   return *this;

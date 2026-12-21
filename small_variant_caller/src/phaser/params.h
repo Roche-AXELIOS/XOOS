@@ -8,6 +8,7 @@
 #include <xoos/types/float.h>
 #include <xoos/types/fs.h>
 #include <xoos/types/int.h>
+#include <xoos/types/vec.h>
 
 #include "core/config.h"
 #include "core/workflow.h"
@@ -22,12 +23,15 @@ inline constexpr f32 kDefaultMinCisFraction = 0.8F;
 inline constexpr s32 kDefaultMinBaseQuality = static_cast<s32>(kConcordantMinBaseQuality);
 
 struct Params {
+  // Input BAMs containing read-level evidence. Multiple files are combined when phasing.
+  vec<fs::path> bam_files;
+  // Retained for source compatibility with callers that construct Params directly.
   fs::path bam_path;
   fs::path vcf_path;
   fs::path output_dir{"."};
   fs::path vcf_output{"output.phased.vcf.gz"};
   fs::path output_path;
-  // Optional reference FASTA for merging with gaps.
+  // Indexed reference FASTA used to construct merged alleles.
   fs::path ref_path;
   std::string tumor_rg;
   s32 max_phase_distance = kDefaultMaxPhaseDistance;

@@ -109,8 +109,7 @@ class RegionLookupTable {
    * `chromosome` that overlaps `interval`. Used to attribute read-level (non-pileup) metrics to
    * every label class a read spans (union attribution).
    *
-   * Returns 0 when the table is unlabeled, when the chromosome is unknown, or when the interval
-   * overlaps no labeled region.
+   * Returns 0 when the chromosome is unknown or when the interval overlaps no labeled region.
    *
    * @param chromosome The chromosome the interval is located on.
    * @param interval The 0-based, half-open genomic interval to test.

@@ -2,32 +2,25 @@
 
 ## Guide contents
 
-- [Overview](#overview): what the tool does, example applications, and system
-  requirements.
-- [Usage](docs/usage.md): the main command entry points.
-  - [Generate candidate calls](docs/generating-candidate-calls.md): creating
-    the candidate VCF and realigned BAM with GATK or NVIDIA Parabricks.
-  - [Filter variants](docs/usage-filter-variants.md): filtering and
-    re-genotyping, inputs, outputs, tips, and CLI options.
-  - [Phase variants](docs/usage-phase-variants.md): read-based phasing,
-    optional variant merging, inputs, outputs, tips, and CLI options.
-  - [Train models](docs/usage-train-model.md): training models, inputs,
-    outputs, tips, and CLI options.
-  - [Compute BAM features](docs/usage-compute-bam-features.md): BAM feature
-    extraction, inputs, outputs, and CLI options.
-  - [Compute VCF features](docs/usage-compute-vcf-features.md): VCF feature
-    extraction, inputs, outputs, and CLI options.
-  - [Generate a panel of normals](docs/usage-generate-pon.md): aggregating
-    normal-sample BAM features into a PON VCF.
-  - [Convert VCF to BED](docs/usage-vcf-to-bed.md): building a regions BED from a VCF
-    and the available CLI options.
-  - [Detect sample type](docs/usage-detect-sample-type.md): inferring FFPE vs
-    cell-line sample type from a tumor-normal VCF.
-  - [Convert features to VCF](docs/usage-features-to-vcf.md): converting a BAM features
-    TSV into an indexed single-sample VCF and the available CLI options.
+- **Usage** — guides for supported analysis workflows.
+  - [Call and filter germline small variants using WGS data](docs/usage-germline-wgs.md).
+  - [Call and filter mitochondrial small variants](docs/usage-germline-mitochondria.md).
+  - [Call and filter somatic small variants using tumor-normal WGS data](docs/usage-somatic-tumor-normal-wgs.md).
+  - [Call and filter somatic small variants using tumor-only WGS data](docs/usage-somatic-tumor-only-wgs.md).
+- **CLI references** — complete option references for supported commands.
+  - `filter_variants`: [germline-wgs](docs/cli-reference-filter-variants-germline-wgs.md), [germline-mitochondria](docs/cli-reference-filter-variants-germline-mitochondria.md), [tumor-normal-wgs](docs/cli-reference-filter-variants-tumor-normal-wgs.md), and [tumor-only-wgs](docs/cli-reference-filter-variants-tumor-only-wgs.md).
+  - `train_model`: [germline-wgs](docs/cli-reference-train-model-germline-wgs.md), [tumor-normal-wgs](docs/cli-reference-train-model-tumor-normal-wgs.md), and [tumor-only-wgs](docs/cli-reference-train-model-tumor-only-wgs.md).
+  - `compute_bam_features`: [germline-wgs](docs/cli-reference-compute-bam-features-germline-wgs.md), [germline-mitochondria](docs/cli-reference-compute-bam-features-germline-mitochondria.md), [tumor-normal-wgs](docs/cli-reference-compute-bam-features-tumor-normal-wgs.md), and [tumor-only-wgs](docs/cli-reference-compute-bam-features-tumor-only-wgs.md).
+  - `compute_vcf_features`: [germline-wgs](docs/cli-reference-compute-vcf-features-germline-wgs.md), [germline-mitochondria](docs/cli-reference-compute-vcf-features-germline-mitochondria.md), [tumor-normal-wgs](docs/cli-reference-compute-vcf-features-tumor-normal-wgs.md), and [tumor-only-wgs](docs/cli-reference-compute-vcf-features-tumor-only-wgs.md).
+  - [phase_variants](docs/cli-reference-phase-variants.md), [generate_pon](docs/cli-reference-generate-pon.md), [vcf_to_bed](docs/cli-reference-vcf-to-bed.md), [detect_sample_type](docs/cli-reference-detect-sample-type.md), and [features_to_vcf](docs/cli-reference-features-to-vcf.md).
 - [File formats](docs/file-formats.md): configuration JSON keys and output VCF
   field definitions, model-feature schemas, and SHAP TSV schemas.
 - [Troubleshooting](docs/troubleshooting.md): common issues and resolutions.
+- **Advanced usage** — guides for model training and panel-of-normals generation.
+  - [Train germline WGS models](docs/usage-train-germline-wgs.md).
+  - [Train somatic tumor-normal WGS models](docs/usage-train-somatic-tumor-normal-wgs.md).
+  - [Train somatic tumor-only WGS models](docs/usage-train-somatic-tumor-only-wgs.md).
+  - [Create a panel of normals for tumor-only filtering](docs/usage-panel-of-normals.md).
 - [Appendix](docs/appendix.md): concepts, terminology, pre-trained models, and
   output-field definitions.
 - [Release notes](CHANGELOG.md): notable changes by version.
@@ -134,7 +127,7 @@ command to run, and a link to the matching usage section:
 - **Objective:** remove artifacts and re-genotype germline SNVs and indels.
 - **Command:** `filter_variants germline-wgs`
 
-See [filter_variants germline-wgs usage](docs/usage-filter-variants.md#germline-wgs).
+See [filter_variants germline-wgs usage](docs/usage-germline-wgs.md).
 
 </details>
 
@@ -146,7 +139,7 @@ See [filter_variants germline-wgs usage](docs/usage-filter-variants.md#germline-
 - **Objective:** filter candidate mitochondrial variants.
 - **Command:** `filter_variants germline-mitochondria`
 
-See [filter_variants germline-mitochondria usage](docs/usage-filter-variants.md#germline-mitochondria).
+See [filter_variants germline-mitochondria usage](docs/usage-germline-mitochondria.md).
 
 </details>
 
@@ -159,7 +152,7 @@ See [filter_variants germline-mitochondria usage](docs/usage-filter-variants.md#
   germline and artifact calls.
 - **Command:** `filter_variants tumor-normal-wgs`
 
-See [filter_variants tumor-normal-wgs usage](docs/usage-filter-variants.md#tumor-normal-wgs).
+See [filter_variants tumor-normal-wgs usage](docs/usage-somatic-tumor-normal-wgs.md).
 
 </details>
 
@@ -172,7 +165,7 @@ See [filter_variants tumor-normal-wgs usage](docs/usage-filter-variants.md#tumor
   Panel of Normals to suppress recurrent background variants.
 - **Command:** `filter_variants tumor-only-wgs`
 
-See [filter_variants tumor-only-wgs usage](docs/usage-filter-variants.md#tumor-only-wgs).
+See [filter_variants tumor-only-wgs usage](docs/usage-somatic-tumor-only-wgs.md).
 
 </details>
 
@@ -186,7 +179,7 @@ See [filter_variants tumor-only-wgs usage](docs/usage-filter-variants.md#tumor-o
 - **Command:** `compute_bam_features panel-of-normals`, followed by
   `generate_pon`.
 
-See [Generate a panel of normals](docs/usage-generate-pon.md).
+See [Generate a panel of normals](docs/usage-panel-of-normals.md).
 
 </details>
 

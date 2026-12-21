@@ -1,46 +1,4 @@
-# Convert VCF to BED
-
-`vcf_to_bed` builds a regions BED file from the variant positions in a VCF file.
-It is a utility helper: use it to derive the target regions that speed up BAM
-feature computation for model training with
-[compute_bam_features](usage-compute-bam-features.md).
-
-## How it works
-
-- The input VCF is read via [htslib](https://github.com/samtools/htslib).
-- Each variant contributes an interval derived from its position, optionally
-  extended by `--left-pad` and `--right-pad`.
-- Intervals within `--collapse-distance` of each other are merged after padding
-  is applied.
-- The result is written as a BED file of 0-based regions.
-
-## Example command
-
-```bash
-vcf_to_bed \
-    --vcf-input INPUT.vcf.gz \
-    --output-file VCF_REGIONS.bed \
-    --left-pad 0 \
-    --right-pad 0 \
-    --collapse-distance 0
-```
-
-The output BED can be passed as `--target-regions` to
-[compute_bam_features](usage-compute-bam-features.md), restricting feature
-computation to the variant loci.
-
-## Input
-
-| Input | Required | Notes |
-|:---|:---|:---|
-| VCF file | Yes | Passed with `--vcf-input`. The input VCF file. |
-| Target regions | No | Passed with `--target-regions`. Optional BED to restrict output regions. |
-
-## Output
-
-| Output | Description |
-|:---|:---|
-| Regions BED | Written to `--output-file`. BED file of 0-based variant regions. |
+# vcf_to_bed CLI reference
 
 ## CLI options
 

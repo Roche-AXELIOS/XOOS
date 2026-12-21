@@ -7,6 +7,25 @@ All notable changes to Alignment Metrics will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1]
+
+### Added
+
+- A new `--max-alt-allele-fraction-in-homopolymer` CLI option which defaults to `--max-alt-allele-fraction` when `--min-base-type` is set to `concordant` and `1.0` otherwise.
+This option allows homopolymer accuracy calculations to use a different maximum alt allele fraction
+threshold. This effectively fixes the known issue in 1.2.0 where homopolymer accuracy is overestimated for long homopolymers in
+simplex data.
+
+### Changed
+
+- Homopolymer accuracy now uses type and length-specific alt allele counts for allele fraction
+calculation instead of using a single aggregate count for all indels.
+
+### Known issues
+
+- The allele fraction filter `--max-alt-allele-fraction` is intended to exclude likely variants from being counted as errors in the metrics.
+This filter tends to overestimate the accuracy of long homopolymers because it may cause systematic errors to be excluded. This is particularly noticeable for simplex data where long homopolymers may paradoxically appear to be more accurate than shorter ones. To mitigate this, users should take into consideration the potential impact of the allele fraction filter when interpreting homopolymer accuracy metrics and disable the allele fraction filter by setting `--max-alt-allele-fraction 1.0` if necessary. This issue does not affect cases where the allele fraction filter is not applied. Whenever possible, use a BED file that excludes known variant sites (e.g. the high confidence regions for GIAB samples) and disable the allele fraction filter for the most reliable homopolymer accuracy assessment.
+
 ## [1.2.0]
 
 ### Added
@@ -81,6 +100,7 @@ This filter tends to overestimate the accuracy of long homopolymers because it m
 - Configurable read filtering via `--exclude-flags`, `--min-mapq`, and trimming of leading/trailing bases.
 
 <!-- Version comparison links -->
+[1.2.1]: https://github.com/Roche-AXELIOS/XOOS/compare/1.2.0...1.2.1
 [1.2.0]: https://github.com/Roche-AXELIOS/XOOS/compare/1.1.0...1.2.0
 [1.1.0]: https://github.com/Roche-AXELIOS/XOOS/compare/1.0.0...1.1.0
 [1.0.0]: https://github.com/Roche-AXELIOS/XOOS/releases/tag/1.0.0

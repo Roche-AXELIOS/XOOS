@@ -78,11 +78,12 @@ void Run(const Params& params) {
   const auto groups = BuildPhaseGroups(vcf_data.variants, params.max_phase_distance);
 
   Logging::Info("Running phasing on {} groups with {} threads", groups.size(), params.threads);
+  const vec<fs::path> bam_files = params.bam_files.empty() ? vec<fs::path>{params.bam_path} : params.bam_files;
   vec<PhaseBlock> blocks;
   if (params.threads > 1) {
-    blocks = RunPhasingParallel(params.bam_path, params.tumor_rg, vcf_data.variants, groups, params);
+    blocks = RunPhasingParallel(bam_files, params.tumor_rg, vcf_data.variants, groups, params);
   } else {
-    blocks = RunPhasing(params.bam_path, params.tumor_rg, vcf_data.variants, groups, params);
+    blocks = RunPhasing(bam_files, params.tumor_rg, vcf_data.variants, groups, params);
   }
 
   // --rescue-filtered: drop phase blocks where no variant is PASS.

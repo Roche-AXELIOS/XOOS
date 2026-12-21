@@ -108,7 +108,7 @@ RegionsByChromosome GetRegionsFromBed(const fs::path& bed_filename,
       unknown_contigs.emplace(region.chromosome);
       return;
     }
-    u16 labels = 0;
+    u16 labels = kDefaultRegionLabel;
     if (stratify_by_label) {
       // The label column is captured by ForEachBedRegionInFileFast as the first extra column (column 4).
       if (region.data.empty()) {

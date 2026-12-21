@@ -1,5 +1,19 @@
 # Release Notes
 
+## [1.2.1]
+
+- [Demux](../demux/CHANGELOG.md#121)
+- [Read Collapser](../read_collapser/CHANGELOG.md#121)
+- [Alignment Metrics](../alignment_metrics/CHANGELOG.md#121)
+- [Small Variant Caller](../small_variant_caller/CHANGELOG.md#121)
+- [Copy Number Caller](../copy_number_caller/CHANGELOG.md#121)
+- [STR Caller](../str_caller/CHANGELOG.md#121)
+- [Tumor Fraction Estimator](../tumor_fraction_estimator/CHANGELOG.md#121)
+- [Germline Variant Filtering](../germline_filtering/CHANGELOG.md#121)
+- [MSI Caller](../msi_caller/CHANGELOG.md#121)
+- [BAM Post-Process](../bam_post_process/CHANGELOG.md#121)
+- [XOOS Analysis Pipeline](xoosnf/CHANGELOG.md#121)
+
 ## [1.2.0]
 
 - [Demux](../demux/CHANGELOG.md#120)
@@ -40,6 +54,7 @@
 
 - [Small Variant Caller](../small_variant_caller/CHANGELOG.md#0800)
 
+[1.2.1]: https://github.com/Roche-AXELIOS/XOOS/compare/1.2.0...1.2.1
 [1.2.0]: https://github.com/Roche-AXELIOS/XOOS/compare/1.1.0...1.2.0
 [1.1.0]: https://github.com/Roche-AXELIOS/XOOS/compare/1.0.0...1.1.0
 [1.0.0]: https://github.com/Roche-AXELIOS/XOOS/compare/0.80.1...1.0.0

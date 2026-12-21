@@ -14,27 +14,34 @@ config:
     secondaryColor: "#e8f5e9"
     tertiaryColor: "#f5f5f5"
 ---
-graph TD
+flowchart TD
+classDef input fill:#e3f2fd,stroke:#1565c0,stroke-width:2px;
+classDef process fill:#f3e5f5,stroke:#7b1fa2,stroke-width:2px;
+classDef artifact fill:#fff3e0,stroke:#ef6c00,stroke-width:2px;
+classDef output fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px;
 %% GATK output files
-gatk_bam>BAM]
-gatk_vcf>VCF]
+input_bam[Input BAM]:::input
+gatk_bam[Assembly BAM]:::artifact
+gatk_vcf[Assembly VCF]:::artifact
 %% resources
-genome[(reference FASTA)]
-popaf_vcf[(POPAF VCF)]
-hc_bed[(target BED)]
-truth_vcf[(truth VCF)]
+genome[(Reference FASTA)]:::input
+popaf_vcf[(POPAF VCF)]:::input
+hc_bed[(Target BED)]:::input
+truth_vcf[(Truth VCF)]:::input
 %% tools
-gatk[[GATK HaplotypeCaller]]
-compute_bam_features[[compute_bam_features]]
-compute_vcf_features[[compute_vcf_features]]
-train_model[[train_model]]
+gatk[HaplotypeCaller]:::process
+compute_bam_features[compute_bam_features]:::process
+compute_vcf_features[compute_vcf_features]:::process
+train_model[train_model]:::process
 %% SVC output files
-vcf_bed{{variant BED}}
-bam_feat{{BAM features}}
-vcf_feat{{VCF features}}
-snv_model{{SNV model}}
-indel_model{{indel model}}
-%% GATK HaplotypeCaller
+vcf_bed[Variant BED]:::artifact
+bam_feat[BAM features]:::artifact
+vcf_feat[VCF features]:::artifact
+snv_model[SNV model]:::output
+indel_model[Indel model]:::output
+%% HaplotypeCaller
+input_bam-->gatk
+genome-->gatk
 gatk-->gatk_bam
 gatk-->gatk_vcf
 %% compute_vcf_features

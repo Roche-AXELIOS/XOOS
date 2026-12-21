@@ -1,0 +1,51 @@
+# Slurm HPC environment config template.
+# Slurm execution environment template.
+# Copy this file to a user-owned <name>.yaml, replace every <PLACEHOLDER>
+# value, and select it via `--env /path/to/<name>.yaml`.
+# Also copy nextflow_config/env/slurm.config.template to <name>.config,
+# fill in its placeholders, and update the config_files reference below to
+# point at it.
+
+# Execution backend. Leave as-is for Slurm.
+executor: slurm
+
+# Nextflow `-profile` values. The first should match the profile block name
+# you define in the .config file (the <PROFILE_NAME> placeholder there).
+profiles:
+- <PROFILE_NAME>
+
+# #SBATCH flags applied to the DRIVER job (the job that runs Nextflow itself).
+# Each key becomes --<key>=<value>. Remove keys that don't apply to your cluster.
+attributes:
+  driver_options:
+    partition: <DRIVER_PARTITION>
+    qos: <DRIVER_QOS>
+    account: <ACCOUNT>
+
+# Key-value pairs forwarded to Nextflow as `--key value`.
+# slurm_account is consumed by process.clusterOptions in the .config to charge
+# per-task jobs to a specific account. Remove if task jobs should inherit it.
+pipeline_params:
+  slurm_account: <ACCOUNT>
+
+# Shell lines prepended to the generated driver.sh, before Nextflow runs.
+# Use this to load modules and put the right `nextflow` on PATH.
+preamble: |
+  set +ue
+  source <MODULE_INIT> <MODULE_RELEASE>
+  module load Java/17 Python/3
+  source <SLURM_INIT>
+  set -ue
+
+  export PATH="<PATH_TO_NEXTFLOW>:$PATH"
+
+# The rendered path must point to your filled-in .config, not the raw template.
+# CONFIG_PATH is absolute or relative to the launcher invocation directory.
+config_files:
+- '<CONFIG_PATH>'
+
+driver:
+  # Base directory for per-run scratch (work) directories.
+  scratch_base: <SCRATCH_BASE>
+  # Shared Singularity/Apptainer image cache directory.
+  singularity_cache: <SINGULARITY_CACHE>

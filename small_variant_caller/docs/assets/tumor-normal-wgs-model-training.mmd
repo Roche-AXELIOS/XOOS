@@ -14,33 +14,44 @@ config:
     secondaryColor: "#e8f5e9"
     tertiaryColor: "#f5f5f5"
 ---
-graph TD
+flowchart TD
+classDef input fill:#e3f2fd,stroke:#1565c0,stroke-width:2px;
+classDef process fill:#f3e5f5,stroke:#7b1fa2,stroke-width:2px;
+classDef artifact fill:#fff3e0,stroke:#ef6c00,stroke-width:2px;
+classDef output fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px;
 %% GATK output files
-gatk_bam>Positive BAM]
-gatk_vcf>Positive VCF]
-negative_gatk_bam>Negative BAM]
-negative_gatk_vcf>Negative VCF]
+positive_input_bam[Positive Input BAM]:::input
+gatk_bam[Positive Assembly BAM]:::artifact
+gatk_vcf[Positive Assembly VCF]:::artifact
+negative_input_bam[Negative Input BAM]:::input
+negative_gatk_bam[Negative Assembly BAM]:::artifact
+negative_gatk_vcf[Negative Assembly VCF]:::artifact
 %% resources
-genome[(reference FASTA)]
-popaf_vcf[(POPAF VCF)]
-truth_vcf[(truth VCF)]
+genome[(Reference FASTA)]:::input
+popaf_vcf[(POPAF VCF)]:::input
+pon_vcf[(PON VCF)]:::input
+truth_vcf[(Truth VCFs)]:::input
 %% tools
-gatk[[GATK Mutect2]]
-gatk_neg[[GATK Mutect2]]
-compute_bam_features[[compute_bam_features]]
-compute_vcf_features[[compute_vcf_features]]
-compute_negative_bam_features[[compute_bam_features]]
-compute_negative_vcf_features[[compute_vcf_features]]
-train_model[[train_model]]
+gatk[Mutect]:::process
+gatk_neg[Mutect]:::process
+compute_bam_features[compute_bam_features]:::process
+compute_vcf_features[compute_vcf_features]:::process
+compute_negative_bam_features[compute_bam_features]:::process
+compute_negative_vcf_features[compute_vcf_features]:::process
+train_model[train_model]:::process
 %% SVC output files
-vcf_bed{{variant BED}}
-neg_vcf_bed{{variant BED}}
-bam_feat{{Positive BAM features}}
-vcf_feat{{Positive VCF features}}
-neg_bam_feat{{Negative BAM features}}
-neg_vcf_feat{{Negative VCF features}}
-tn_model{{Tumor-Normal model}}
-%% GATK Mutect2
+vcf_bed[Positive Variant BED]:::artifact
+neg_vcf_bed[Negative Variant BED]:::artifact
+bam_feat[Positive BAM features]:::artifact
+vcf_feat[Positive VCF features]:::artifact
+neg_bam_feat[Negative BAM features]:::artifact
+neg_vcf_feat[Negative VCF features]:::artifact
+tn_model[ML model]:::output
+%% Mutect
+positive_input_bam-->gatk
+negative_input_bam-->gatk_neg
+genome-->gatk
+genome-->gatk_neg
 gatk-->gatk_bam
 gatk-->gatk_vcf
 gatk_neg-->negative_gatk_bam
@@ -49,11 +60,13 @@ gatk_neg-->negative_gatk_vcf
 gatk_vcf-->compute_vcf_features
 genome-->compute_vcf_features
 popaf_vcf-->compute_vcf_features
+pon_vcf-->compute_vcf_features
 compute_vcf_features-->vcf_feat
 compute_vcf_features-->vcf_bed
 negative_gatk_vcf-->compute_negative_vcf_features
 genome-->compute_negative_vcf_features
 popaf_vcf-->compute_negative_vcf_features
+pon_vcf-->compute_negative_vcf_features
 compute_negative_vcf_features-->neg_vcf_feat
 compute_negative_vcf_features-->neg_vcf_bed
 %% compute_bam_features

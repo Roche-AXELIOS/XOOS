@@ -1,6 +1,7 @@
 #include "demux-and-trim-simplex.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
@@ -81,6 +82,54 @@ constexpr s32 kPartialStemMaxEditDistance = 4;
 constexpr std::size_t kMinPartialStemLength = 16U;
 constexpr u32 kPartialStemMaxErrorRatePercent = 5U;
 constexpr u32 kPercentDenominator = 100U;
+
+constexpr std::size_t kEPosFlankCacheCapacity = 16U;
+
+/** @brief One cached fixed-flank result keyed by the candidate EPos. */
+struct EPosFlankCacheEntry {
+  u32 epos;
+  s32 score;
+  s32 trim_pos;
+};
+
+/**
+ * @brief Small thread-local circular cache for repeated EPos flank extensions.
+ *
+ * The cache is reset for each search and avoids recomputing the same outward or insert-facing
+ * flank when multiple SID lengths share an EPos.
+ */
+struct EPosFlankCache {
+  std::array<EPosFlankCacheEntry, kEPosFlankCacheCapacity> entries;
+  std::size_t size = 0U;
+  std::size_t next = 0U;
+
+  /// @brief Discards entries from the previous read search without clearing storage.
+  void Reset() {
+    size = 0U;
+    next = 0U;
+  }
+
+  /// @brief Finds a cached score and trim position for an EPos, if present.
+  std::optional<std::pair<s32, s32>> Find(const u32 epos) const {
+    for (std::size_t index = 0U; index < size; ++index) {
+      if (entries[index].epos == epos) {
+        return std::pair{entries[index].score, entries[index].trim_pos};
+      }
+    }
+    return std::nullopt;
+  }
+
+  /// @brief Inserts an EPos result, replacing the oldest entry after capacity is reached.
+  void Insert(const u32 epos, const s32 score, const s32 trim_pos) {
+    if (size < entries.size()) {
+      entries[size] = {epos, score, trim_pos};
+      ++size;
+      return;
+    }
+    entries[next] = {epos, score, trim_pos};
+    next = (next + 1U) % entries.size();
+  }
+};
 
 using PartialStemBitap = Bitap<kPartialStemMaxEditDistance>;
 
@@ -520,18 +569,6 @@ vec<f64> sid_scoring::SidScoring::CalcSIDProbRandomMatch(const SeqMatcher& sid_m
   return KmerCountsToProb(counts, min_k, max_k);
 }
 
-vec<f64> sid_scoring::SidScoring::CalcSIDProbRandomMatch(const SeqMatcher& sid_matcher_a,
-                                                         const SeqMatcher& sid_matcher_b,
-                                                         const u8 min_k,
-                                                         const u8 max_k) {
-  vec<f64> counts(max_k - min_k + 1);
-  for (u8 k = min_k; k <= max_k; ++k) {
-    counts[k - min_k] = static_cast<f64>(sid_matcher_a.Lut()->HashTables().at(k).size() +
-                                         sid_matcher_b.Lut()->HashTables().at(k).size());
-  }
-  return KmerCountsToProb(counts, min_k, max_k);
-}
-
 sid_scoring::SidScoring::SearchSpaceCoefficients sid_scoring::SidScoring::CalcSearchSpaceCoefficients(
     const vec<f64>& sid_kmer_prob, const u8 min_k, const u8 max_k) {
   f64 linear = 0.0;
@@ -552,22 +589,6 @@ sid_scoring::SidScoring::SearchSpaceCoefficients sid_scoring::SidScoring::MakeSe
   const auto sid_kmer_prob = CalcSIDProbRandomMatch(sid_matcher, min_k, max_k);
   Logging::Debug("SID pool k-range for scoring: [{}, {}]", min_k, max_k);
   return CalcSearchSpaceCoefficients(sid_kmer_prob, min_k, max_k);
-}
-
-sid_scoring::SidScoring::SearchSpaceCoefficients sid_scoring::SidScoring::AddSearchSpaceCoefficients(
-    const SearchSpaceCoefficients& first, const SearchSpaceCoefficients& second) {
-  return {.linear = first.linear + second.linear, .constant = first.constant + second.constant};
-}
-
-sid_scoring::SidScoring::SearchSpaceCoefficients sid_scoring::SidScoring::MakePairedSearchSpaceCoefficients(
-    const SeqMatcher& sid_matcher_5p, const SeqMatcher& sid_matcher_3p) {
-  const auto min_k = CalcSidMinK(sid_matcher_5p);
-  const auto max_k = CalcSidMaxK(sid_matcher_5p);
-  if (min_k != CalcSidMinK(sid_matcher_3p) || max_k != CalcSidMaxK(sid_matcher_3p)) {
-    throw error::Error("Paired simplex SIDs must have the same length and maximum edit distance");
-  }
-  return CalcSearchSpaceCoefficients(
-      CalcSIDProbRandomMatch(sid_matcher_5p, sid_matcher_3p, min_k, max_k), min_k, max_k);
 }
 
 s32 sid_scoring::SidScoring::CalcSearchSpacePenalty(const SearchSpaceCoefficients& coefficients, const u32 seq_len) {
@@ -605,32 +626,63 @@ DemuxAndTrimSimplex::SearchBounds DemuxAndTrimSimplex::MakeSearchBounds(const s3
   };
 }
 
-std::optional<DemuxAndTrimSimplex::ScoredMatch> DemuxAndTrimSimplex::Score5pMatch(const FixedReadRecord& record,
-                                                                                  const MatchInfo& match,
-                                                                                  const SearchBounds& bounds) const {
+std::optional<DemuxAndTrimSimplex::ScoredMatch> DemuxAndTrimSimplex::Score5pMatch(
+    const FixedReadRecord& record,
+    const MatchInfo& match,
+    const SearchBounds& bounds,
+    const std::optional<s32> cached_anchor_score,
+    const std::optional<CachedStemExtension> cached_stem) const {
   if (match.SPos() > match.EPos() || match.EPos() > record.SeqLen()) {
     return std::nullopt;
   }
-  auto dfa_results = ExtendCandidate(record, match, _bw_extend_anchor_fwd_dfa, _fw_extend_stem_fwd_dfa);
-  const auto seed_score = match.LogLikelihoodScore(_nominal_seed_size_5p) + dfa_results.bw_dfa_results.best.score;
-  const auto [score, trim_pos] =
-      FoldForwardExtension(dfa_results.fw_dfa_results, seed_score, static_cast<s32>(match.EPos()));
+  const auto anchor_score =
+      cached_anchor_score.has_value()  // NOSONAR cpp:S6023 -- preserve lazy evaluation of the expensive DFA fallback.
+          ? *cached_anchor_score
+          : _bw_extend_anchor_fwd_dfa.Classify(std::string_view(record.Seq(), match.SPos())).best.score;
+  const auto seed_score = match.LogLikelihoodScore(_nominal_seed_size_5p) + anchor_score;
+  const auto stem = [&]() {
+    if (cached_stem.has_value()) {
+      return *cached_stem;
+    }
+    const auto stem_results =
+        _fw_extend_stem_fwd_dfa.Classify(std::string_view(record.Seq() + match.EPos(), record.SeqLen() - match.EPos()));
+    const auto [score, trim_pos] = FoldForwardExtension(stem_results, 0, static_cast<s32>(match.EPos()));
+    return CachedStemExtension{score, trim_pos};
+  }();
+  const auto score = seed_score + stem.score;
+  const auto trim_pos = stem.trim_pos;
   if (trim_pos < 0 || trim_pos > bounds.length - bounds.min_insert_len) {
     return std::nullopt;
   }
   return ScoredMatch{match, score, trim_pos};
 }
 
-std::optional<DemuxAndTrimSimplex::ScoredMatch> DemuxAndTrimSimplex::Score3pMatch(const FixedReadRecord& record,
-                                                                                  const MatchInfo& match,
-                                                                                  const SearchBounds& bounds) const {
+std::optional<DemuxAndTrimSimplex::ScoredMatch> DemuxAndTrimSimplex::Score3pMatch(
+    const FixedReadRecord& record,
+    const MatchInfo& match,
+    const SearchBounds& bounds,
+    const std::optional<CachedStemExtension> cached_stem,
+    const std::optional<s32> cached_anchor_score) const {
   if (match.SPos() > match.EPos() || match.EPos() > record.SeqLen()) {
     return std::nullopt;
   }
-  auto dfa_results = ExtendCandidate(record, match, _bw_extend_stem_rev_dfa, _fw_extend_anchor_rev_dfa);
-  const auto seed_score = match.LogLikelihoodScore(_nominal_seed_size_3p) + dfa_results.fw_dfa_results.best.score;
-  const auto [score, trim_pos] =
-      FoldBackwardExtension(dfa_results.bw_dfa_results, seed_score, static_cast<s32>(match.SPos()));
+  const auto anchor_score =
+      cached_anchor_score.has_value()  // NOSONAR cpp:S6023 -- preserve lazy evaluation of the expensive DFA fallback.
+          ? *cached_anchor_score
+          : _fw_extend_anchor_rev_dfa
+                .Classify(std::string_view(record.Seq() + match.EPos(), record.SeqLen() - match.EPos()))
+                .best.score;
+  const auto stem = [&]() {
+    if (cached_stem.has_value()) {
+      return *cached_stem;
+    }
+    const auto stem_results = _bw_extend_stem_rev_dfa.Classify(std::string_view(record.Seq(), match.SPos()));
+    const auto [score, trim_pos] = FoldBackwardExtension(stem_results, 0, static_cast<s32>(match.SPos()));
+    return CachedStemExtension{score, trim_pos};
+  }();
+  const auto seed_score = match.LogLikelihoodScore(_nominal_seed_size_3p) + anchor_score;
+  const auto score = seed_score + stem.score;
+  const auto trim_pos = stem.trim_pos;
   if (trim_pos < bounds.min_insert_len || trim_pos > bounds.length) {
     return std::nullopt;
   }
@@ -640,9 +692,14 @@ std::optional<DemuxAndTrimSimplex::ScoredMatch> DemuxAndTrimSimplex::Score3pMatc
 std::optional<DemuxAndTrimSimplex::ScoredMatch> DemuxAndTrimSimplex::FindBest5p(const FixedReadRecord& record,
                                                                                 const SearchBounds& bounds,
                                                                                 const s32 search_limit) const {
+  static thread_local EPosFlankCache epos_stem_cache;
+  epos_stem_cache.Reset();
+
   std::optional<ScoredMatch> best;
   auto search_pos = 0;
   vec<MatchInfo> matches;
+  std::optional<s32> cached_anchor_score;
+  std::optional<u32> cached_spos;
   while (search_pos < search_limit) {
     _sid_fwd_matcher->FindNextBarcode(
         ReadEnd::k5p, search_pos, record.TwoBitsSeq(), static_cast<size_t>(search_limit), matches);
@@ -651,7 +708,27 @@ std::optional<DemuxAndTrimSimplex::ScoredMatch> DemuxAndTrimSimplex::FindBest5p(
     }
     search_pos = static_cast<s32>(matches.front().SPos()) + 1;
     for (const auto& match : matches) {
-      auto candidate = Score5pMatch(record, match, bounds);
+      std::optional<s32> candidate_anchor_score;
+      std::optional<CachedStemExtension> candidate_stem;
+      if (match.SPos() <= match.EPos() && match.EPos() <= record.SeqLen()) {
+        if (!cached_spos.has_value() || *cached_spos != match.SPos()) {
+          cached_anchor_score =
+              _bw_extend_anchor_fwd_dfa.Classify(std::string_view(record.Seq(), match.SPos())).best.score;
+          cached_spos = match.SPos();
+        }
+        candidate_anchor_score = cached_anchor_score;
+
+        if (const auto cached = epos_stem_cache.Find(match.EPos()); cached.has_value()) {
+          candidate_stem = CachedStemExtension{cached->first, cached->second};
+        } else {
+          const auto stem_results = _fw_extend_stem_fwd_dfa.Classify(
+              std::string_view(record.Seq() + match.EPos(), record.SeqLen() - match.EPos()));
+          const auto [score, trim_pos] = FoldForwardExtension(stem_results, 0, static_cast<s32>(match.EPos()));
+          epos_stem_cache.Insert(match.EPos(), score, trim_pos);
+          candidate_stem = CachedStemExtension{score, trim_pos};
+        }
+      }
+      auto candidate = Score5pMatch(record, match, bounds, candidate_anchor_score, candidate_stem);
       if (candidate && (!best || candidate->score > best->score)) {
         best = candidate;
       }
@@ -663,9 +740,14 @@ std::optional<DemuxAndTrimSimplex::ScoredMatch> DemuxAndTrimSimplex::FindBest5p(
 std::optional<DemuxAndTrimSimplex::ScoredMatch> DemuxAndTrimSimplex::FindBest3p(const FixedReadRecord& record,
                                                                                 const SearchBounds& bounds,
                                                                                 const s32 search_limit) const {
+  static thread_local EPosFlankCache epos_anchor_cache;
+  epos_anchor_cache.Reset();
+
   std::optional<ScoredMatch> best;
   auto search_pos = bounds.length;
   vec<MatchInfo> matches;
+  std::optional<CachedStemExtension> cached_stem;
+  std::optional<u32> cached_spos;
   while (search_pos > search_limit) {
     _sid_rev_matcher->FindNextBarcode(
         ReadEnd::k3p, search_pos, record.TwoBitsSeq(), static_cast<size_t>(bounds.length), matches);
@@ -674,7 +756,29 @@ std::optional<DemuxAndTrimSimplex::ScoredMatch> DemuxAndTrimSimplex::FindBest3p(
     }
     search_pos = static_cast<s32>(matches.front().EPos()) - 1;
     for (const auto& match : matches) {
-      auto candidate = Score3pMatch(record, match, bounds);
+      std::optional<CachedStemExtension> candidate_stem;
+      std::optional<s32> candidate_anchor_score;
+      if (match.SPos() <= match.EPos() && match.EPos() <= record.SeqLen() &&
+          (!cached_spos.has_value() || *cached_spos != match.SPos())) {
+        const auto stem_results = _bw_extend_stem_rev_dfa.Classify(std::string_view(record.Seq(), match.SPos()));
+        const auto [score, trim_pos] = FoldBackwardExtension(stem_results, 0, static_cast<s32>(match.SPos()));
+        cached_stem = CachedStemExtension{score, trim_pos};
+        cached_spos = match.SPos();
+      }
+      if (match.SPos() <= match.EPos() && match.EPos() <= record.SeqLen()) {
+        candidate_stem = cached_stem;
+        if (const auto cached = epos_anchor_cache.Find(match.EPos()); cached.has_value()) {
+          candidate_anchor_score = cached->first;
+        } else {
+          const auto anchor_score =
+              _fw_extend_anchor_rev_dfa
+                  .Classify(std::string_view(record.Seq() + match.EPos(), record.SeqLen() - match.EPos()))
+                  .best.score;
+          epos_anchor_cache.Insert(match.EPos(), anchor_score, 0);
+          candidate_anchor_score = anchor_score;
+        }
+      }
+      auto candidate = Score3pMatch(record, match, bounds, candidate_stem, candidate_anchor_score);
       if (candidate && (!best || candidate->score > best->score)) {
         best = candidate;
       }
@@ -821,15 +925,6 @@ const TrimInfoSimplex& DemuxAndTrimSimplex::operator()(FixedReadRecord& record) 
   ReconstructIndependentResult(bounds, best_5p, best_3p, result);
   CompletePartialStem(record, bounds, result);
   return result;
-}
-
-DemuxAndTrimSimplex::PairedDFAResults DemuxAndTrimSimplex::ExtendCandidate(const FixedReadRecord& record,
-                                                                           const MatchInfo& match_info,
-                                                                           const DFAClassifier& bw_dfa,
-                                                                           const DFAClassifier& fw_dfa) {
-  const auto search_domain_bw = std::string_view(record.Seq(), match_info.SPos());
-  const auto search_domain_fw = std::string_view(record.Seq() + match_info.EPos(), record.SeqLen() - match_info.EPos());
-  return {bw_dfa.Classify(search_domain_bw), fw_dfa.Classify(search_domain_fw)};
 }
 
 void DemuxAndTrimSimplex::ValidateMinReadLength(const DemuxAndTrimParam& param,

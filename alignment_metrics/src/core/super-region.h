@@ -22,6 +22,10 @@ struct SuperRegion {
   // 0-based exclusive end position
   s64 end;
   vec<Interval> subregions;
+  // True when the base before start is the same as the base at start.
+  bool start_position_truncates_hp{false};
+  // True when the base before end is the same as the base at end.
+  bool end_position_truncates_hp{false};
 };
 
 // Creates a SuperRegion from a chromosome name and a vector of subregions.

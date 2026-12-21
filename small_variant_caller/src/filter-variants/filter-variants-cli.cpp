@@ -95,7 +95,7 @@ void AddCommonOptions(CLI::App* const sub, const FilterVariantsParamPtr& params)
       ->check(CLI::NonexistentPath);
 
   const auto metrics_output_desc =
-      fmt::format("Path to output QC metrics TSV file, relative to {}", cli_opt_name::kOutputDir);
+      fmt::format("Path to output summary metrics TSV file, relative to {}", cli_opt_name::kOutputDir);
   sub->add_option(cli_opt_name::kOutputMetrics, params->metrics_output, metrics_output_desc)
       ->default_val(kDefaultMetricsOutput)
       ->transform([&params](const std::string& path) { return (params->output_dir / fs::path(path)).string(); });
@@ -550,6 +550,12 @@ void AddGermlineSpecificOptions(const CLI::App* const app, const FilterVariantsP
   CLI::App* const sub = app->get_subcommand(enum_util::FormatEnumName(kGermlineWgs));
 
   AddGermlineModelSelectionOptions(sub, params);
+  const auto defaults = SVCConfig(ConfigProfile::kGermlineWgsDuplex);
+  sub->add_option(cli_opt_name::kMinQualAfRescue,
+                  params->min_qual_af_rescue,
+                  "Minimum model-derived QUAL (inclusive) required for eligible AF-based rescue")
+      ->default_val(defaults.min_qual_af_rescue)
+      ->check(CLI::NonNegativeNumber);
   AddOutputSnvIndelShapValueTsvOptions(sub, params);
 }
 
@@ -1121,6 +1127,9 @@ void ApplyConfig(const CLI::App* const sub, const FilterVariantsParamPtr& params
 
   // apply config to subcommand unique options
   ApplyConfigToSharedMlScoreOptions(sub, params);
+  if (params->config.workflow == kGermlineWgs && sub->count(cli_opt_name::kMinQualAfRescue) == 0) {
+    params->min_qual_af_rescue = params->config.min_qual_af_rescue;
+  }
   switch (params->config.workflow) {
     case kTumorNormalWgs:
       ApplyConfigToTumorNormalWgsUniqueOptions(sub, params);
@@ -1172,6 +1181,8 @@ void filter_variants::PreCallback(const CLI::App* const app, const FilterVariant
         SyncGermlineWgsRenderedDefaults(sub, params);
         SetRenderedDefault(
             sub, cli_opt_name::kNormalizeFeatures, enum_util::FormatEnumName(params->normalize_features));
+        SetRenderedDefault(
+            sub, cli_opt_name::kMinQualAfRescue, fmt::format("{}", params->min_qual_af_rescue.value_or(0.0F)));
       }
       break;
     }

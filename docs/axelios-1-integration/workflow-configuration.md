@@ -102,12 +102,12 @@ Samples:
 The `Analysis` section specifies the analysis protocol and its configuration.
 
 | Field | Type | Required | Description |
-|---|---|---|---|
+|:---|:---|:---|:---|
 | `DeviceName` | string | No | Name of the device used for analysis. |
 | `DeviceSoftwareVersion` | string | No | Software version of the device used for analysis. |
 | `ProtocolName` | string | No | Name and version of the analysis protocol (e.g., `"BWA-based Alignment v1.1.0"`). |
 | `ProtocolConfigurationName` | string | No | Name of the analysis protocol configuration. |
-| `ProtocolParameters` | object | No | Key-value parameters that override pipeline defaults. See [Protocol parameters](#protocol-parameters). |
+| `ProtocolParameters` | object | No | Protocol-specific values; currently informational and not mapped to pipeline parameters. |
 | `GenomicResourceFiles` | list | No | Reference files used by the analysis. See [Genomic resource files](#genomic-resource-files). |
 
 ### Supported analysis protocols
@@ -122,24 +122,9 @@ The protocol name is matched as a prefix, so version suffixes such as `"BWA-base
 
 ### Protocol parameters
 
-`ProtocolParameters` is a nested object.
-Only the `alignmentOptions` key is mapped to pipeline parameters.
-
-#### alignmentOptions
-
-| Parameter | Values | Pipeline parameter | Description |
-|---|---|---|---|
-| `duplicateMarking` | `"Disable"`, `"Enable"` | `--dedup_strategy none` | When set to `"Disable"`, turns off duplicate marking. |
-| `penaltyForMismatch` | integer | `--bwa_mismatch_penalty <n>` | Sets the BWA mismatch penalty score. |
-
-```yaml
-Analysis:
-  ProtocolName: BWA-based Alignment v1.1.0
-  ProtocolParameters:
-    alignmentOptions:
-      duplicateMarking: Disable
-      penaltyForMismatch: 4
-```
+`Analysis.ProtocolParameters` is retained in the workflow-configuration YAML but is
+not translated into Nextflow parameters by the launcher. To set pipeline
+parameters, pass them explicitly after `--` on the `xoos run` command.
 
 ### Genomic resource files
 
@@ -152,8 +137,9 @@ Each entry in `GenomicResourceFiles` describes a reference file used during anal
 | `FilePath` | string | Yes | Path to the file, relative to the resources base directory. |
 | `Sha256` | string | Yes | SHA-256 checksum of the file for integrity verification. |
 
-The pipeline_launcher extracts the path of the first `REFERENCE_GENOME_FASTA` entry and passes it as the reference genome to the pipeline.
-If the resource file is not found at the expected path, the launcher logs a warning but continues.
+The pipeline_launcher checks that each `REFERENCE_GENOME_FASTA` entry exists relative to
+`--resources-base` and logs a warning if it cannot be found. This is an integrity
+check only; the launcher does not pass the reference path to the pipeline.
 
 ```yaml
 Analysis:
@@ -181,20 +167,20 @@ Synthesis:
   ProtocolConfigurationName: SBX-S v2
 ```
 
-## How pipeline parameters are derived
+## How workflow-config run settings are derived
 
-When you pass `--workflow-config`, the pipeline_launcher derives the following parameters from the YAML.
-Explicit CLI flags always override derived values.
+When you pass `--workflow-config`, the pipeline_launcher derives run-sheet fields
+and performs the following supporting actions. Explicit CLI values override
+derived run-sheet fields.
 
-| Derived parameter | Source field(s) | Notes |
-|---|---|---|
+| Derived value or action | Source field(s) | Notes |
+|:---|:---|:---|
 | `--run-name` | `WorkflowOrderName` | Falls back to the YAML filename stem if absent. |
 | `--run-dir` | Path of the YAML file | The parent directory of *workflow-configuration.yaml*. |
 | `--file-type` | `Analysis.ProtocolName` + `Sequencing.OutputType` | See the table below. |
 | `--samplesheet` | `Samples[]` | A CSV is generated in the analysis output directory. |
-| `--dedup_strategy` | `Analysis.ProtocolParameters.alignmentOptions.duplicateMarking` | Set to `none` when `Disable`. |
-| `--bwa_mismatch_penalty` | `Analysis.ProtocolParameters.alignmentOptions.penaltyForMismatch` | Integer, forwarded as a string. |
-| Reference FASTA | `Analysis.GenomicResourceFiles[type=REFERENCE_GENOME_FASTA].FilePath` | Resolved against `--resources-base`. |
+| `--workflow_config` | `--workflow-config` CLI option | Forwarded to the pipeline for provenance. |
+| Reference FASTA integrity check | `Analysis.GenomicResourceFiles[type=REFERENCE_GENOME_FASTA].FilePath` | Checked relative to `--resources-base`; not emitted as a pipeline parameter. |
 
 ### File type derivation
 
@@ -289,9 +275,11 @@ Analysis:
 
 This configuration produces `demultiplexed_fastq` input for the pipeline.
 
-### Alignment with duplicate marking disabled
+### Workflow-config protocol parameters are informational
 
-Use this configuration when downstream tools perform their own duplicate handling.
+Analysis protocol parameters can be retained as metadata in the workflow
+configuration. The launcher does not apply them; configure pipeline behavior
+with explicit parameters after `--` on the `xoos run` command.
 
 ```yaml
 SchemaVersion: "1.0.0"

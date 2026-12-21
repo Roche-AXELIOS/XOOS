@@ -92,7 +92,7 @@ The following fields in the output VCF are derived from the prediction probabili
 
 The original values for `GQ` and `QUAL` reported by GATK HaplotypeCaller are replaced to reflect the ML-based filtering and re-genotyping performed by `filter_variants`.
 
-When ML-based re-genotyping produces a `1/2` genotype without a valid partner allele, or conflicting genotypes across overlapping records, `filter_variants` uses the allele-frequency-based `afq_gt` feature to rescue the call: a lone `1/2` is re-genotyped to `0/1` or `1/1`, a single `0/1`/`1/1` `afq_gt` call among conflicting records is kept, and exactly two `1/2` `afq_gt` calls are merged into one multi-allelic record. Records that cannot be rescued are marked with the `multiallele_partner`, `multiallele_conflict`, or `multiallele_format` FILTER tag.
+When ML-based re-genotyping produces a `1/2` genotype without a valid partner allele, or conflicting genotypes across overlapping records, `filter_variants` uses the allele-frequency-based `afq_gt` feature to rescue the call. A lone `1/2` is re-genotyped to `0/1` or `1/1` only when its model-derived `QUAL` meets the configured `min_qual_af_rescue` threshold; a single `0/1`/`1/1` `afq_gt` call among conflicting records is kept, and exactly two `1/2` `afq_gt` calls are merged into one multi-allelic record. Records that cannot be rescued are marked with the `multiallele_partner`, `multiallele_conflict`, or `multiallele_format` FILTER tag.
 
 ### Creating an ROC curve for `germline-wgs`
 

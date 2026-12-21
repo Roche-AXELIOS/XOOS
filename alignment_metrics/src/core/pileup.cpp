@@ -1,13 +1,15 @@
 #include "core/pileup.h"
 
 #include <algorithm>
+#include <limits>
+#include <span>
 #include <string>
 
+#include <xoos/error/error.h>
 #include <xoos/types/int.h>
 #include <xoos/util/math.h>
 
 #include "core/error-counts.h"
-#include "core/hp-error-for-read.h"
 #include "core/substitution-lookup.h"
 #include "core/super-region.h"
 #include "metadata/alignment-metadata.h"
@@ -78,7 +80,7 @@ void ErrorProfile::AddSubstitution(const char alt_base,
     auto& cluster_stats = _errors_by_cluster_size[cluster_size_index];
     cluster_stats.substitutions.Add(alignment_metadata);
   }
-  ++_alt_counts[std::string{alt_base}].substitutions;
+  ++_alt_counts[{.type = AltType::kSubstitution, .sequence = std::string{alt_base}}];
   _total_errors.substitutions.Add(alignment_metadata);
   _errors_by_substitution_type[SubstitutionLookup::GetIndexForSubstitution(ref_base, alt_base)].Add(alignment_metadata);
 }
@@ -92,7 +94,7 @@ void ErrorProfile::AddInsertion(const std::string& ins_seq, const AlignmentMetad
     auto& cluster_stats = _errors_by_cluster_size[cluster_size_index];
     cluster_stats.insertions.Add(alignment_metadata);
   }
-  ++_alt_counts[ins_seq].insertions;
+  ++_alt_counts[{.type = AltType::kInsertion, .sequence = ins_seq}];
   _total_errors.insertions.Add(alignment_metadata);
   _inserted_bases += static_cast<u32>(ins_seq.length());
 }
@@ -106,7 +108,7 @@ void ErrorProfile::AddDeletion(const std::string& del_seq, const AlignmentMetada
     auto& cluster_stats = _errors_by_cluster_size[cluster_size_index];
     cluster_stats.deletions.Add(alignment_metadata);
   }
-  ++_alt_counts[del_seq].deletions;
+  ++_alt_counts[{.type = AltType::kDeletion, .sequence = del_seq}];
   _total_errors.deletions.Add(alignment_metadata);
   _deleted_bases += static_cast<u32>(del_seq.length());
 }
@@ -117,9 +119,13 @@ void ErrorProfile::AddQscoreData(u8 qscore, bool is_mismatch, const AlignmentMet
 
 u32 ErrorProfile::GetDepth() const {
   CountsByErrorType<u32> stats;
-  for (const auto& [_, counts_by_error_type] : _alt_counts) {
-    stats.insertions += counts_by_error_type.insertions;
-    stats.deletions += counts_by_error_type.deletions;
+  for (const auto& [alt_allele, alt_count] : _alt_counts) {
+    const u32 count = alt_count;
+    if (alt_allele.type == AltType::kInsertion) {
+      stats.insertions += count;
+    } else if (alt_allele.type == AltType::kDeletion) {
+      stats.deletions += count;
+    }
   }
   return stats.insertions + stats.deletions + _total_errors.totals.total;
 }
@@ -127,10 +133,8 @@ u32 ErrorProfile::GetDepth() const {
 f64 ErrorProfile::GetMaxAltAlleleFraction() const {
   const u32 depth = GetDepth();
   u32 max_alt_count = 0;
-  for (const auto& [_, counts_by_error_type] : _alt_counts) {
-    max_alt_count = std::max(max_alt_count, counts_by_error_type.insertions);
-    max_alt_count = std::max(max_alt_count, counts_by_error_type.deletions);
-    max_alt_count = std::max(max_alt_count, counts_by_error_type.substitutions);
+  for (const auto& [_, alt_count] : GetAltAlleleCounts()) {
+    max_alt_count = std::max(max_alt_count, alt_count);
   }
   return depth > 0 ? static_cast<f64>(max_alt_count) / static_cast<f64>(depth) : 0.0;
 }
@@ -151,7 +155,7 @@ const ankerl::unordered_dense::map<u8, MismatchCounts<u32>>& ErrorProfile::GetQs
   return _qscore_stats;
 }
 
-const ankerl::unordered_dense::map<std::string, CountsByErrorType<u32>>& ErrorProfile::GetAltAlleleCounts() const {
+const ankerl::unordered_dense::map<AltAllele, u32, AltAlleleHash>& ErrorProfile::GetAltAlleleCounts() const {
   return _alt_counts;
 }
 
@@ -163,101 +167,58 @@ u32 ErrorProfile::GetDeletedBases() const {
   return _deleted_bases;
 }
 
-u32 HomopolymerErrorProfile::HpGetAltCountAtPosition(const vec<HpErrorByPosition>& hp_errors_by_position, u8 position) {
-  u32 alt_depth = 0;
-  for (const auto& hp_error_by_position : hp_errors_by_position) {
-    alt_depth += ((hp_error_by_position & (1U << position)) != 0U) ? 1 : 0;
-  }
-  return alt_depth;
-}
-
-void HomopolymerErrorProfile::HpClearErrorsAtPosition(vec<HpErrorByPosition>& hp_errors_by_position, u8 position) {
-  for (auto& hp_error_by_position : hp_errors_by_position) {
-    hp_error_by_position &= ~(1U << position);
-  }
-}
-
-u32 HomopolymerErrorProfile::HpGetNumberOfReadsWithErrors(const vec<HpErrorByPosition>& hp_errors_by_position) {
-  u32 count = 0;
-  for (const auto& hp_error_by_position : hp_errors_by_position) {
-    count += hp_error_by_position != 0 ? 1 : 0;
-  }
-  return count;
-}
-
-void HomopolymerErrorProfile::Reset() {
-  _insertions_by_position.clear();
-  _deletions_by_position.clear();
-  _indels_by_position.clear();
-  _substitutions_by_position.clear();
+void HomopolymerProfile::Reset() {
   total_reads = 0;
   spanning_reads = 0;
   discordant_reads = 0;
   low_quality_reads = 0;
   effective_reads = 0;
+  effective_hp_error_offsets_by_read.clear();
+  effective_hp_errors.clear();
 }
 
-void HomopolymerErrorProfile::AddErrorCounts(const HomopolymerErrorProfileForRead& hp_error_profile_for_read) {
-  if (hp_error_profile_for_read.GetInsertionByPosition() != 0) {
-    _insertions_by_position.emplace_back(hp_error_profile_for_read.GetInsertionByPosition());
+void HomopolymerProfile::AddReadHomopolymerProfile(const ReadHomopolymerProfile& read_hp_profile,
+                                                   const bool allow_heterogeneous_insertions) {
+  if (read_hp_profile.is_discordant) {
+    ++discordant_reads;
   }
-  if (hp_error_profile_for_read.GetDeletionByPosition() != 0) {
-    _deletions_by_position.emplace_back(hp_error_profile_for_read.GetDeletionByPosition());
+  if (read_hp_profile.is_low_quality || read_hp_profile.is_del_only_coverage) {
+    ++low_quality_reads;
   }
-  if (hp_error_profile_for_read.GetSubstitutionByPosition() != 0) {
-    _substitutions_by_position.emplace_back(hp_error_profile_for_read.GetSubstitutionByPosition());
-  }
-  if (hp_error_profile_for_read.GetIndelByPosition() != 0) {
-    _indels_by_position.emplace_back(hp_error_profile_for_read.GetIndelByPosition());
-  }
-}
-
-void HomopolymerErrorProfile::FilterErrorsByAltAlleleFraction(u32 min_depth,
-                                                              f64 max_alt_allele_fraction,
-                                                              u8 hp_length) {
-  if (effective_reads >= min_depth) {
-    const auto effective_reads_f64 = static_cast<f64>(effective_reads);
-    for (auto i = 0; i < hp_length; ++i) {
-      const f64 insertion_fraction_at_i = HpGetAltCountAtPosition(_insertions_by_position, i) / effective_reads_f64;
-      if (insertion_fraction_at_i > max_alt_allele_fraction) {
-        HpClearErrorsAtPosition(_insertions_by_position, i);
+  const bool pass_quality_filter =
+      !read_hp_profile.is_low_quality && !read_hp_profile.is_del_only_coverage && !read_hp_profile.is_discordant;
+  const bool is_effective = read_hp_profile.is_spanning && pass_quality_filter &&
+                            (allow_heterogeneous_insertions || !read_hp_profile.contains_heterogeneous_insertion);
+  if (is_effective) {
+    if (!read_hp_profile.errors.empty()) {
+      constexpr size_t kMaxHpErrors = std::numeric_limits<u32>::max();
+      const size_t start = effective_hp_errors.size();
+      if (start > kMaxHpErrors || read_hp_profile.errors.size() > kMaxHpErrors - start) {
+        throw error::Error("Homopolymer error count exceeds maximum supported value of {}", kMaxHpErrors);
       }
-      const f64 deletion_fraction_at_i = HpGetAltCountAtPosition(_deletions_by_position, i) / effective_reads_f64;
-      if (deletion_fraction_at_i > max_alt_allele_fraction) {
-        HpClearErrorsAtPosition(_deletions_by_position, i);
-      }
-      const f64 indel_fraction_at_i = HpGetAltCountAtPosition(_indels_by_position, i) / effective_reads_f64;
-      if (indel_fraction_at_i > max_alt_allele_fraction) {
-        HpClearErrorsAtPosition(_indels_by_position, i);
-      }
-      const f64 substitution_fraction_at_i =
-          HpGetAltCountAtPosition(_substitutions_by_position, i) / effective_reads_f64;
-      if (substitution_fraction_at_i > max_alt_allele_fraction) {
-        HpClearErrorsAtPosition(_substitutions_by_position, i);
-      }
+      // Append the homopolymer error records from the current read to the list of effective homopolymer errors.
+      effective_hp_errors.insert(
+          effective_hp_errors.end(), read_hp_profile.errors.begin(), read_hp_profile.errors.end());
+      // Record the starting offset of the current read's homopolymer error records in
+      // the aggregate list of effective homopolymer errors so we know which errors belong to which read.
+      effective_hp_error_offsets_by_read.emplace_back(static_cast<u32>(start));
     }
+    ++effective_reads;
   }
 }
 
-u32 HomopolymerErrorProfile::GetSubstitutionCount() const {
-  return HpGetNumberOfReadsWithErrors(_substitutions_by_position);
-}
-
-u32 HomopolymerErrorProfile::GetInsertionCount() const {
-  return HpGetNumberOfReadsWithErrors(_insertions_by_position);
-}
-
-u32 HomopolymerErrorProfile::GetDeletionCount() const {
-  return HpGetNumberOfReadsWithErrors(_deletions_by_position);
-}
-
-u32 HomopolymerErrorProfile::GetIndelCount() const {
-  return HpGetNumberOfReadsWithErrors(_indels_by_position);
+std::span<const HpAltAllele> HomopolymerProfile::GetHpErrorsForErrorRead(const size_t error_read_index) const {
+  const size_t start = effective_hp_error_offsets_by_read.at(error_read_index);
+  const size_t end = error_read_index + 1 < effective_hp_error_offsets_by_read.size()
+                         ? effective_hp_error_offsets_by_read.at(error_read_index + 1)
+                         : effective_hp_errors.size();
+  return std::span<const HpAltAllele>{effective_hp_errors}.subspan(start, end - start);
 }
 
 void ReferenceContext::Reset() {
   hp_base = kHpStatUninitializedBase;
   hp_length = 0;
+  hp_labels = 0;
   relative_position_within_hp = 0;
   window_gc_percentage = -1;
 }
@@ -289,10 +250,11 @@ void RecordMeanCoverageBin(Metrics& metrics, const u32 mean_coverage_bin) {
 // Adds a valid pileup's depth into the coverage histograms.
 void AggregateCoverage(const Pileup& pileup, Metrics& metrics) {
   if (pileup.depth_profile.has_coverage) {
-    metrics.coverage_metrics->AddHistogramData(pileup.depth_profile.GetDepth(),
-                                               pileup.depth_profile.GetConcordantDuplexDepth(),
-                                               pileup.depth_profile.GetFilteredDepth(),
-                                               pileup.is_part_of_hp);
+    metrics.coverage_metrics->AddHistogramData(
+        pileup.depth_profile.GetDepth(),
+        pileup.depth_profile.GetConcordantDuplexDepth(),
+        pileup.depth_profile.GetFilteredDepth(),
+        pileup.is_part_of_hp && (pileup.reference_context.hp_labels & metrics.region_label) != 0);
   }
 }
 
@@ -323,45 +285,113 @@ void AggregateAccuracy(const Pileup& pileup, Metrics& metrics, const u32 min_dep
   ++accuracy.base_level_accuracy_summary.total_positions;
 }
 
+struct ReadHpErrorPresence {
+  bool has_substitution{false};
+  bool has_insertion{false};
+  bool has_deletion{false};
+};
+
+/**
+ * Returns a vector indicating the presence of different types of homopolymer errors for each effective read with
+ * errors. Each element in the returned vector corresponds to a read and contains flags indicating the presence of
+ * substitution, insertion, and deletion errors in that read.
+ */
+vec<ReadHpErrorPresence> GetHpErrorPresenceByRead(const HomopolymerProfile& hp_profile,
+                                                  const f64 max_alt_allele_fraction,
+                                                  const u32 min_depth) {
+  ankerl::unordered_dense::map<HpAltAllele, u32, HpAltAlleleHash> alt_counts;
+  for (const auto& error : hp_profile.effective_hp_errors) {
+    ++alt_counts[error];
+  }
+
+  // Create a vector to store the error types for each effective read with errors.
+  vec<ReadHpErrorPresence> error_presence_by_read;
+  error_presence_by_read.reserve(hp_profile.effective_hp_error_offsets_by_read.size());
+  for (size_t error_read_index = 0; error_read_index < hp_profile.effective_hp_error_offsets_by_read.size();
+       ++error_read_index) {
+    ReadHpErrorPresence error_presence{};
+    for (const auto& error : hp_profile.GetHpErrorsForErrorRead(error_read_index)) {
+      // This read already has all three types of errors, so we can stop checking further errors for this read.
+      if (error_presence.has_substitution && error_presence.has_insertion && error_presence.has_deletion) {
+        break;
+      }
+      const u32 alt_count = alt_counts.at(error);
+      const bool should_apply_af_filter = hp_profile.effective_reads >= min_depth && hp_profile.effective_reads > 0;
+      const bool pass_af_filter =
+          !should_apply_af_filter ||
+          static_cast<f64>(alt_count) / static_cast<f64>(hp_profile.effective_reads) <= max_alt_allele_fraction;
+      if (pass_af_filter) {
+        switch (error.type) {
+          using enum AltType;
+          case kSubstitution:
+            error_presence.has_substitution = true;
+            break;
+          case kInsertion:
+            error_presence.has_insertion = true;
+            break;
+          case kDeletion:
+            error_presence.has_deletion = true;
+            break;
+          default:
+            break;
+        }
+      }
+    }
+    error_presence_by_read.emplace_back(error_presence);
+  }
+  return error_presence_by_read;
+}
+
 // Adds a valid homopolymer-anchor pileup's homopolymer error profile into the homopolymer accuracy stats.
 void AggregateHomopolymerStats(const Pileup& pileup,
                                Metrics& metrics,
                                const u32 min_depth,
                                const f64 max_alt_allele_fraction) {
-  if (!pileup.is_part_of_hp || pileup.reference_context.relative_position_within_hp != 0) {
+  if (!pileup.is_part_of_hp || (pileup.reference_context.hp_labels & metrics.region_label) == 0 ||
+      pileup.reference_context.relative_position_within_hp != 0) {
     return;
   }
-  auto hp_error_profile = pileup.hp_error_profile;
   auto& hp_metrics = metrics.accuracy_metrics->hp_stats->hp_stats[HpStatKey{
       .base = pileup.reference_context.hp_base, .hp_length = pileup.reference_context.hp_length}];
-  hp_metrics.total_reads += hp_error_profile.total_reads;
-  hp_metrics.spanning_reads += hp_error_profile.spanning_reads;
-  hp_metrics.discordant_reads += hp_error_profile.discordant_reads;
-  hp_metrics.low_quality_reads += hp_error_profile.low_quality_reads;
-  hp_metrics.effective_reads += hp_error_profile.effective_reads;
-  // Filter out positions with an alt fraction greater than the max alt allele fraction if the effective
-  // coverage is greater than the minimum depth
-  hp_error_profile.FilterErrorsByAltAlleleFraction(
-      min_depth, max_alt_allele_fraction, pileup.reference_context.hp_length);
-  // Instead of counting the total number of errors, we count the number of reads that have an insertion,
-  // deletion, or substitution at some position within the homopolymer region.
-  hp_metrics.count_ins += hp_error_profile.GetInsertionCount();
-  hp_metrics.count_del += hp_error_profile.GetDeletionCount();
-  hp_metrics.count_sub += hp_error_profile.GetSubstitutionCount();
-  hp_metrics.count_indel += hp_error_profile.GetIndelCount();
+  hp_metrics.total_reads += pileup.hp_profile.total_reads;
+  hp_metrics.spanning_reads += pileup.hp_profile.spanning_reads;
+  hp_metrics.discordant_reads += pileup.hp_profile.discordant_reads;
+  hp_metrics.low_quality_reads += pileup.hp_profile.low_quality_reads;
+  hp_metrics.effective_reads += pileup.hp_profile.effective_reads;
+
+  const vec<ReadHpErrorPresence> hp_error_presence_by_read =
+      GetHpErrorPresenceByRead(pileup.hp_profile, max_alt_allele_fraction, min_depth);
+
+  for (const ReadHpErrorPresence& error_presence : hp_error_presence_by_read) {
+    if (error_presence.has_substitution) {
+      ++hp_metrics.count_sub;
+    }
+    if (error_presence.has_insertion) {
+      ++hp_metrics.count_ins;
+    }
+    if (error_presence.has_deletion) {
+      ++hp_metrics.count_del;
+    }
+    if (error_presence.has_insertion || error_presence.has_deletion) {
+      ++hp_metrics.count_indel;
+    }
+  }
 }
 
 // Aggregate a single valid pileup into one Metrics container.
-void AggregatePileupInto(const Pileup& pileup,
+void AggregatePileupInto(const vec<Pileup>& pileups,
+                         const size_t pileup_index,
                          Metrics& target,
                          const u32 min_depth,
-                         const f64 max_alt_allele_fraction) {
+                         const f64 max_alt_allele_fraction,
+                         const f64 max_alt_allele_fraction_in_homopolymer) {
+  const auto& pileup = pileups.at(pileup_index);
   if (target.coverage_metrics.has_value()) {
     AggregateCoverage(pileup, target);
   }
   if (target.accuracy_metrics.has_value()) {
     AggregateAccuracy(pileup, target, min_depth, max_alt_allele_fraction);
-    AggregateHomopolymerStats(pileup, target, min_depth, max_alt_allele_fraction);
+    AggregateHomopolymerStats(pileup, target, min_depth, max_alt_allele_fraction_in_homopolymer);
   }
 }
 
@@ -388,36 +418,49 @@ void AggregateMetricsFromPileups(const vec<Pileup>& pileups,
                                  const SuperRegion& super_region,
                                  StratifiedMetrics& metrics,
                                  const u32 min_depth,
-                                 const f64 max_alt_allele_fraction) {
+                                 const f64 max_alt_allele_fraction,
+                                 const f64 max_alt_allele_fraction_in_homopolymer) {
   // Subregions are disjoint (enforced by CreateSuperRegion), so iterating their positions visits
   // each valid pileup at most once. Routing per subregion lets us read the label bit vector from the
   // subregion's Interval instead of storing it on every pileup position.
   for (const auto& subregion : super_region.subregions) {
-    metrics.ForEachContainer(
-        subregion.labels, [&subregion, &super_region, &pileups, min_depth, max_alt_allele_fraction](Metrics& target) {
-          for (s64 pos = subregion.start; pos < subregion.end; ++pos) {
-            const auto pileup_index = static_cast<size_t>(pos - super_region.start);
-            if (pileup_index >= pileups.size()) {
-              continue;
-            }
-            const auto& pileup = pileups.at(pileup_index);
-            if (pileup.valid) {
-              AggregatePileupInto(pileup, target, min_depth, max_alt_allele_fraction);
-            }
-          }
-        });
+    auto aggregate_subregion = [&subregion,  // NOSONAR cpp:S1188
+                                &super_region,
+                                &pileups,
+                                min_depth,
+                                max_alt_allele_fraction,
+                                max_alt_allele_fraction_in_homopolymer](Metrics& target) {
+      for (s64 pos = subregion.start; pos < subregion.end; ++pos) {
+        const auto pileup_index = static_cast<size_t>(pos - super_region.start);
+        if (pileup_index >= pileups.size()) {
+          continue;
+        }
+        const auto& pileup = pileups.at(pileup_index);
+        if (pileup.valid) {
+          AggregatePileupInto(pileups,
+                              pileup_index,
+                              target,
+                              min_depth,
+                              max_alt_allele_fraction,
+                              max_alt_allele_fraction_in_homopolymer);
+        }
+      }
+    };
+    metrics.ForEachContainer(subregion.labels, aggregate_subregion);
   }
 }
 
 void AggregateMetricsFromPileups(const vec<Pileup>& pileups,
                                  Metrics& metrics,
                                  const u32 min_depth,
-                                 const f64 max_alt_allele_fraction) {
-  for (const auto& pileup : pileups) {
-    if (!pileup.valid) {
+                                 const f64 max_alt_allele_fraction,
+                                 const f64 max_alt_allele_fraction_in_homopolymer) {
+  for (size_t pileup_index = 0; pileup_index < pileups.size(); ++pileup_index) {
+    if (!pileups.at(pileup_index).valid) {
       continue;
     }
-    AggregatePileupInto(pileup, metrics, min_depth, max_alt_allele_fraction);
+    AggregatePileupInto(
+        pileups, pileup_index, metrics, min_depth, max_alt_allele_fraction, max_alt_allele_fraction_in_homopolymer);
   }
 }
 

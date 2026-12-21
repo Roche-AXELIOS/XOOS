@@ -7,7 +7,6 @@
 #include <xoos/types/vec.h>
 #include <xoos/util/container-functions.h>
 
-#include "sequence/alignment/log-likelihood-scoring.h"
 #include "sequence/sequence-enums.h"
 #include "simd/simd-functions.h"
 #include "utility/range-util.h"
@@ -329,84 +328,14 @@ void SeqMatcher::FindNextBarcode(const ReadEnd read_end,
   const s32 min_len = std::max(1, static_cast<s32>(_seq_len) - static_cast<s32>(_max_edist));
   const auto max_len = static_cast<s32>(_seq_len + _max_edist);
   const auto slen = static_cast<s32>(seq_length);
-  const auto prefilter_mask = _lut->PrefilterMask();
-  const auto* const p_cache = _lut->PrefilterValues().data();
 
   results.clear();
 
-  // Lambda: at a given absolute start position, try all candidate lengths and report the single
-  // best match. Preference: exact > approximate; among approximate, prefer the length closest
-  // to nominal (_seq_len) which yields the highest LogLikelihoodScore.
-  const auto nominal = static_cast<s32>(_seq_len);
-  auto try_at_position = [this, &min_len, &max_len, &nominal, &two_bit, &p_cache, &prefilter_mask, &results](
-                             const s32 start, const s32 max_end) {
-    // Track the best candidate at this start
-    bool found = false;
-    BarcodeMatch best_match{};
-    MatchType best_type = MatchType::kUnknown;
-    s32 best_len = 0;
-    s32 best_score = std::numeric_limits<s32>::min();
-
-    for (s32 len = min_len; len <= max_len && start + len <= max_end; ++len) {
-      // Compute 2-bit hash at this (start, length)
-      const auto abs_start = static_cast<u32>(start);
-      const u32 start2 = abs_start >> 2;
-      auto hash64 = simd::Load64(two_bit + start2);
-      hash64 >>= (abs_start * 2) & kLast3BitsMask;
-      hash64 &= kLengthMasks64[static_cast<u32>(len)];
-
-      // Prefilter check
-      const auto hash32 = static_cast<u32>(hash64);
-      const auto set_bits = kSetBits[hash32 & kLast3BitsMask];
-      // TODO: switch to std::byte for 8 bit manipulation instead of char
-      if (const auto hash29 = hash32 >> kNumBitsForBitPosInPrefilterByte;
-          (p_cache[hash29 & static_cast<u32>(prefilter_mask)] & set_bits) == 0) {
-        continue;
-      }
-
-      // Prefilter passed — full LUT lookup
-      auto [match, match_type] = _lut->SimpleFind(static_cast<u32>(len), hash64);
-      if (match_type == MatchType::kUnknown) {
-        continue;
-      }
-
-      // Exact match is the best possible — emit immediately
-      if (match_type == MatchType::kExact) {
-        results.emplace_back(match, LociRange{static_cast<u32>(start), static_cast<u32>(start + len)}, match_type);
-        return true;
-      }
-
-      // Among approximate matches, rank by LogLikelihoodScore (accounts for both edist and length)
-      const s32 net_indels = len - nominal;
-      const s32 abs_net = net_indels < 0 ? -net_indels : net_indels;
-      const s32 num_insertions = net_indels > 0 ? net_indels : 0;
-      const s32 num_deletions = net_indels < 0 ? -net_indels : 0;
-      const s32 num_substitutions = static_cast<s32>(match.edist) - abs_net;
-      const s32 num_matches = nominal - num_substitutions - num_deletions;
-      const s32 score = (num_matches * scoring::kMatch) + (num_substitutions * scoring::kSubstitution) +
-                        (num_insertions * scoring::kInsertion) + (num_deletions * scoring::kDeletion);
-
-      if (!found || score > best_score) {
-        best_match = match;
-        best_type = match_type;
-        best_len = len;
-        best_score = score;
-        found = true;
-      }
-    }
-
-    if (found) {
-      results.emplace_back(
-          best_match, LociRange{static_cast<u32>(start), static_cast<u32>(start + best_len)}, best_type);
-    }
-    return found;
-  };
-
   if (read_end == ReadEnd::k5p) {
     // Scan left-to-right from pos
-    for (s32 start = pos; start + min_len <= slen; ++start) {
+    for (s32 start = pos; start + min_len <= slen; ++start) {  // NOSONAR(S5311) -- signed index scan.
       // greedy: take first position with a match
-      if (try_at_position(start, slen)) {
+      if (FindMatchesAtPosition(start, slen, two_bit, results)) {
         break;
       }
     }
@@ -414,9 +343,8 @@ void SeqMatcher::FindNextBarcode(const ReadEnd read_end,
     // Scan right-to-left: find the rightmost barcode ending at or before pos.
     // Iterate start positions from high to low so we find the closest match first.
     const s32 highest_start = std::min(pos - min_len, slen - min_len);
-    // After finding a first match, continue scanning lower starts to find potentially
-    // longer (better) matches ending at the same EPos. The max start difference for
-    // same-EPos matches is (max_len - min_len).
+    // After finding a first match, continue scanning lower starts across the candidate-length
+    // band so all candidates that can share the same right-hand search boundary are emitted.
     const s32 extra_scan = max_len - min_len;
     bool found_any = false;
     s32 first_match_start = 0;
@@ -427,12 +355,51 @@ void SeqMatcher::FindNextBarcode(const ReadEnd read_end,
         // a lower EPos, so stop.
         break;
       }
-      if (try_at_position(start, pos) && !found_any) {
+      if (FindMatchesAtPosition(start, pos, two_bit, results) && !found_any) {
         found_any = true;
         first_match_start = start;
       }
     }
   }
+}
+
+bool SeqMatcher::FindMatchesAtPosition(const s32 start,
+                                       const s32 max_end,
+                                       const u8* const two_bit,
+                                       std::vector<MatchInfo>& results) const {
+  const s32 min_len = std::max(1, static_cast<s32>(_seq_len) - static_cast<s32>(_max_edist));
+  const auto max_len = static_cast<s32>(_seq_len + _max_edist);
+  const auto prefilter_mask = _lut->PrefilterMask();
+  const auto* const p_cache = _lut->PrefilterValues().data();
+
+  bool found = false;
+  for (s32 len = min_len; len <= max_len && start + len <= max_end; ++len) {
+    // Compute 2-bit hash at this (start, length)
+    const auto abs_start = static_cast<u32>(start);
+    const u32 start2 = abs_start >> 2;
+    auto hash64 = simd::Load64(two_bit + start2);
+    hash64 >>= (abs_start * 2) & kLast3BitsMask;
+    hash64 &= kLengthMasks64[static_cast<u32>(len)];
+
+    // Prefilter check
+    const auto hash32 = static_cast<u32>(hash64);
+    const auto set_bits = kSetBits[hash32 & kLast3BitsMask];
+    // TODO: switch to std::byte for 8 bit manipulation instead of char
+    if (const auto hash29 = hash32 >> kNumBitsForBitPosInPrefilterByte;
+        (p_cache[hash29 & static_cast<u32>(prefilter_mask)] & set_bits) == 0) {
+      continue;
+    }
+
+    // Prefilter passed — full LUT lookup
+    auto [match, match_type] = _lut->SimpleFind(static_cast<u32>(len), hash64);
+    if (match_type == MatchType::kUnknown) {
+      continue;
+    }
+
+    results.emplace_back(match, LociRange{static_cast<u32>(start), static_cast<u32>(start + len)}, match_type);
+    found = true;
+  }
+  return found;
 }
 
 SequenceTwoBit::SequenceTwoBit(const std::string_view& seq) : _length(seq.length()) {  // NOLINT

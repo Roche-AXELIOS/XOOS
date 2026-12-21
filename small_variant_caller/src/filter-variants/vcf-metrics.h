@@ -13,14 +13,14 @@
 
 namespace xoos::svc {
 
-// Column headers for the QC metrics TSV.
+// Column headers for the summary metrics TSV.
 inline constexpr std::string_view kMetricColumnName = "metric_name";
 inline constexpr std::string_view kMetricColumnValue = "value";
 inline constexpr std::string_view kMetricColumnPercentage = "percentage";
 inline constexpr std::string_view kMetricColumnDenominator = "denominator";
 
 // Metric names (the `metric_name` column values) emitted by WriteVcfMetricsFile.
-inline constexpr std::string_view kMetricQcStatus = "qc_status";
+inline constexpr std::string_view kMetricHasPassVariant = "has_pass_variant";
 inline constexpr std::string_view kMetricPredictedSex = "predicted_sex";
 inline constexpr std::string_view kMetricSampleType = "sample_type";
 inline constexpr std::string_view kMetricNumInputVariants = "num_input_variants";
@@ -41,12 +41,12 @@ inline constexpr std::string_view kMetricTiTvRatio = "ti_tv_ratio";
 // Per-FILTER metric names are formed as `<prefix><FILTER tag>`, e.g. `num_filter_ML_Score`.
 inline constexpr std::string_view kMetricFilterPrefix = "num_filter_";
 
-// Values of the `qc_status` metric.
-inline constexpr std::string_view kQcStatusPass = "pass";
-inline constexpr std::string_view kQcStatusFail = "fail";
+// Values of the `has_pass_variant` metric.
+inline constexpr std::string_view kHasPassVariantTrue = "true";
+inline constexpr std::string_view kHasPassVariantFalse = "false";
 
 /**
- * @brief Aggregated VCF-based QC metrics for the `filter_variants` output.
+ * @brief Aggregated VCF-based summary metrics for the `filter_variants` output.
  *
  * Counts are expressed in terms of ACGT-only variants (ALT alleles for which both REF and ALT contain only ACGT), not
  * VCF records: a multi-allelic record with two ACGT-only ALT alleles contributes two to the variant totals and genotype
@@ -138,7 +138,7 @@ bool IsTransition(const std::string& ref, const std::string& alt);
 u64 CountInputVariants(const fs::path& vcf_file);
 
 /**
- * @brief Write VCF QC metrics to a key-value TSV file.
+ * @brief Write VCF summary metrics to a key-value TSV file.
  * Missing/uncomputable ratios are written as `NA`. The file includes a
  * `##RocheCommandLine` metadata header and, when non-empty, a `##Sample` line.
  * @param output_file Destination TSV path (parent directories are created).

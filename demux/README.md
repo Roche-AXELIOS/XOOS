@@ -100,11 +100,11 @@ and a representative command.
 - **Per-end edit tolerance:** the 5′ and 3′ SIDs may set independent
   `max_edit_distance` values in the adapter design; the ends do not need to share
   the same edit tolerance.
-- **Pair-aware full-read scoring:** Demux scores candidate SIDs against the
-  independent 5′ and 3′ pools, then combines only pairs present in the sample
-  sheet. A full read is assigned only when its best legal pair passes one joint
-  score threshold. This supports different SID lengths and edit tolerances on the
-  two ends without treating an arbitrary 5′/3′ combination as a sample.
+- **Independent full-read scoring:** Demux scores candidate SIDs against the
+  independent 5′ and 3′ pools and requires each end to clear its own
+  search-space-adjusted threshold before considering sample-sheet pairings. This
+  prevents a weak match at one end from being rescued by a strong match at the
+  other and supports different SID lengths and edit tolerances on the two ends.
 - **Partial-read completion:** For a uniquely assigned one-SID read allowed by
   `--dual-sid-mode`, Demux also trims a verified complete fixed stem on the missing
   side. When that stem is itself truncated at the physical read end, it trims an

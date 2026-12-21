@@ -74,7 +74,7 @@ void ValidateOutputFilesDoNotExist(const AlignmentMetricsOptions& options,
                                    const RegionLabelsSet& labels,
                                    const std::string& output_prefix) {
   vec<fs::path> all_paths;
-  if (labels.Empty()) {
+  if (!options.stratify_by_label || labels.Empty()) {
     all_paths = CollectOutputPaths(options, metadata, options.out_dir, output_prefix);
   } else {
     for (const auto& label : labels.Names()) {

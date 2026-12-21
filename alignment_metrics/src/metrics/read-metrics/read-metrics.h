@@ -53,12 +53,15 @@ class ReadMetrics {
    * @param passed_filter Whether the read passed the minimum mapping quality and BAM flag filters
    * @param regions_of_interest When built from a BED file, supplementary alignments only contribute to
    *        `aligned_bases` when their reference span overlaps a region of interest; when no BED file
-   *        was supplied every supplementary alignment contributes
+   *        was supplied every supplementary alignment is counted
+   * @param label_of_interest Only supplementary alignments overlapping a region with the specified label
+   *        are considered for counting aligned bases.
    */
   void AddRead(const Alignment& alignment,
                const AlignmentMetadata& alignment_metadata,
                bool passed_filter,
-               const RegionLookupTable& regions_of_interest);
+               const RegionLookupTable& regions_of_interest,
+               u16 label_of_interest);
   /**
    * Update read metrics using the given alignment. We assume that the calling code has already checked that the
    * alignment is not double counted
@@ -72,13 +75,16 @@ class ReadMetrics {
    * @param passed_filter Whether the read passed the minimum mapping quality and BAM flag filters
    * @param regions_of_interest When built from a BED file, supplementary alignments only contribute to
    *        `aligned_bases` when their reference span overlaps a region of interest; when no BED file
-   *        was supplied every supplementary alignment contributes
+   *        was supplied every supplementary alignment is counted
+   * @param label_of_interest Only supplementary alignments overlapping a region with the specified label
+   *        are considered for counting aligned bases.
    */
   void AddRead(const Alignment& alignment,
                const AlignmentMetadata& alignment_metadata,
                const SaTagFilter& sa_tag_filter,
                bool passed_filter,
-               const RegionLookupTable& regions_of_interest);
+               const RegionLookupTable& regions_of_interest,
+               u16 label_of_interest);
   /**
    * Updates the unmapped read metrics in the final metrics object
    * by querying the BAM index for the number of unplaced unmapped reads (no coordinate).
